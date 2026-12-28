@@ -1,0 +1,88 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cinzel", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    background-color: #1b1611;
+    color: #f5ecd9;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.pixelated {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.wood-panel {
+  background: linear-gradient(180deg, #33261a 0%, #221810 100%);
+  border: 2px solid #8c6a38;
+  outline: 2px solid #120c07;
+  border-radius: 0px;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 224, 158, 0.16),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.55),
+    0 6px 0 rgba(0, 0, 0, 0.45);
+}
+
+.parchment-panel {
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(120, 88, 42, 0.03) 0px,
+      rgba(120, 88, 42, 0.03) 2px,
+      transparent 2px,
+      transparent 6px
+    ),
+    linear-gradient(180deg, #f0e1be 0%, #dec797 100%);
+  color: #261b10;
+  border: 3px solid #6b4e26;
+  outline: 2px solid #1a120a;
+  border-radius: 0px;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 248, 224, 0.65),
+    inset 0 -2px 0 rgba(92, 66, 30, 0.35),
+    0 8px 0 rgba(0, 0, 0, 0.42);
+}
+
+.brass-divider {
+  border-color: rgba(176, 134, 68, 0.35);
+}
+
+/* Subtle custom scrollbars for drawers */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(18, 13, 8, 0.55);
+}
+::-webkit-scrollbar-thumb {
+  background: #8c6a38;
+  border: 1px solid #261b10;
+  border-radius: 0px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #b58d4d;
+}

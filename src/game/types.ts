@@ -1,0 +1,486 @@
+export type Difficulty = 'easy' | 'normal' | 'hard';
+
+export type GameMode = 'TITLE' | 'PLAYING';
+
+export type ToolMode = 'inspect' | 'path' | 'water' | 'sand' | 'demolish' | 'expand' | 'build';
+
+export type BuildingCategory =
+  | 'camp'
+  | 'shop'
+  | 'training'
+  | 'temple'
+  | 'dungeon'
+  | 'resource'
+  | 'decor';
+
+export type MonsterKind =
+  | 'slime'
+  | 'lobo'
+  | 'esqueleto'
+  | 'goblin'
+  | 'orc'
+  | 'mumia'
+  | 'serpente'
+  | 'escorpiao'
+  | 'necromante'
+  | 'verme_deserto'
+  | 'golem'
+  | 'kraken'
+  | 'dragao'
+  | 'colosso_areia'
+  | 'leviata'
+  | 'behemoth';
+
+export type AdventurerTier = 'Aprendiz' | 'Aventureiro' | 'Lenda Viva';
+
+export type AdventurerClass =
+  | 'Sem Classe'
+  | 'Mago'
+  | 'Guerreiro'
+  | 'Bardo'
+  | 'Atirador'
+  | 'Sacerdote'
+  | 'Ladrão'
+  | 'Caçador'
+  | 'Bruxo'
+  | 'Alquimista'
+  | 'Mercenário';
+
+export type Race =
+  | 'Humano'
+  | 'Elfo'
+  | 'Anão'
+  | 'Orc'
+  | 'Meio-Fera'
+  | 'Halfling'
+  | 'Draconato'
+  | 'Tiefling';
+
+export type Gender = 'Feminino' | 'Masculino' | 'Não-binário';
+
+export type DeityId = 'solaris' | 'sylvanis' | 'noctra' | 'fenix';
+
+export type TerrainType = 'grass' | 'water' | 'meadow' | 'dirt' | 'sand';
+
+export interface Resources {
+  gold: number;
+  materials: number;
+  essence: number;
+}
+
+export interface DifficultyConfig {
+  id: Difficulty;
+  label: string;
+  subtitle: string;
+  starting: Resources;
+  expansionCostMult: number;
+  buildCostMult: number;
+  upkeepMult: number;
+  materialGainPerDay: number;
+  lethalityMult: number;
+  questRewardMult: number;
+  feeToleranceMult: number;
+  resourceScarcityLabel: string;
+}
+
+export interface DungeonUnlockReq {
+  dungeonType: string;
+  minClears: number;
+  label: string;
+}
+
+export interface BuildingDef {
+  id: string;
+  name: string;
+  shortName: string;
+  category: BuildingCategory;
+  description: string;
+  cost: Resources;
+  upkeepPerDay: number;
+  defaultFee: number;
+  capacity: number;
+  serviceDuration: number; // seconds at 1x
+  isSpecial?: boolean; // gate, graveyard
+  // Gameplay tags
+  deity?: DeityId;
+  deityName?: string;
+  blessingName?: string;
+  removesCurse?: boolean;
+  canResurrect?: boolean;
+  resurrectCost?: Resources;
+  resurrectLevelLoss?: number;
+  resurrectPrestigeLoss?: number;
+  resurrectCurseChance?: number;
+  // Dungeon specifics
+  floors?: number;
+  bossName?: string;
+  recommendedMinLevel?: number;
+  recommendedMaxLevel?: number;
+  recommendedTier?: AdventurerTier[];
+  danger?: number; // 0..1 base lethality scale
+  rewardGoldMin?: number;
+  rewardGoldMax?: number;
+  essenceDrop?: number;
+  xpReward?: number;
+  prestigeReward?: number;
+  unlockReq?: DungeonUnlockReq;
+  // Shop/Training specifics
+  shopKind?: 'potion' | 'weapon' | 'armor' | 'mount';
+  gearTier?: number;
+  trainingKind?: 'combat' | 'arcane' | 'ranged' | 'alchemy';
+  preferredClasses?: AdventurerClass[];
+  decorPrestige?: number;
+  // Wood gathering, mines, arcane channelers & boats
+  woodYield?: number;
+  defaultWoodWage?: number;
+  woodDanger?: number;
+  passiveIntervalSec?: number;
+  passiveGold?: number;
+  passiveMaterials?: number;
+  passiveEssence?: number;
+  isBoatDock?: boolean;
+  accentColor: string;
+}
+
+export interface Tile {
+  x: number;
+  y: number;
+  terrain: TerrainType;
+  unlocked: boolean;
+  sectorId: string;
+  hasPath: boolean;
+  buildingId: string | null;
+  flowerVariant: number;
+  grassShade: number;
+  isBridge?: boolean;
+}
+
+export interface ExpansionSector {
+  id: string;
+  name: string;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  cost: Resources;
+  unlocked: boolean;
+  requires?: string[];
+  description: string;
+}
+
+export interface BuildingInstance {
+  id: string;
+  defId: string;
+  customName?: string;
+  x: number;
+  y: number;
+  fee: number;
+  isOpen: boolean;
+  occupantIds: string[];
+  totalVisits: number;
+  totalRevenue: number;
+  // Dungeon stats
+  clears: number;
+  failures: number;
+  deaths: number;
+  // Wood gathering settings (for bosque / floresta)
+  woodWage?: number;
+  woodGathered?: number;
+  // Resource production (mines / arcane channeler)
+  prodTimer?: number;
+  totalProducedGold?: number;
+  totalProducedMaterials?: number;
+  totalProducedEssence?: number;
+  // Closed by monster event alert
+  closedByEvent?: boolean;
+  // Visual state
+  raidFlash: number;
+  builtAtDay: number;
+}
+
+export interface MonsterDef {
+  kind: MonsterKind;
+  name: string;
+  description: string;
+  cost: Resources;
+  baseLevel: number;
+  baseHp: number;
+  basePower: number;
+  isAquatic: boolean;
+  isDesert?: boolean;
+  isCalamity?: boolean;
+  footprint?: 1 | 2;
+  essenceDrop: number;
+  goldDrop: number;
+  xpReward: number;
+  accentColor: string;
+}
+
+export interface MonsterUnit {
+  id: string;
+  kind: MonsterKind;
+  name: string;
+  x: number;
+  y: number;
+  homeX: number;
+  homeY: number;
+  level: number;
+  packSize: number; // uncapped
+  weaponLevel: number; // uncapped
+  armorLevel: number; // uncapped
+  hp: number;
+  maxHp: number;
+  respawnTimer: number; // >0 when defeated and recovering
+  isAquatic: boolean;
+  isCalamity?: boolean;
+  footprint?: 1 | 2;
+  isEvent: boolean;
+  patrolPhase: number;
+  facing: number;
+  kills: number;
+  defeats: number;
+  ageSeconds?: number;
+  damageTimer?: number;
+  stolenGold?: number;
+  stolenMaterials?: number;
+  stolenEssence?: number;
+  buildingsClosedCount?: number;
+  investedGold?: number;
+}
+
+export interface MonsterSpawnConfig {
+  levelBonus: number;
+  packSize: number;
+  weaponLevel: number;
+  armorLevel: number;
+}
+
+export type VisitorState =
+  | 'ENTERING'
+  | 'WANDERING'
+  | 'WALKING_TO_BUILDING'
+  | 'WAITING_PARTY'
+  | 'IN_BUILDING'
+  | 'ON_QUEST'
+  | 'DEAD'
+  | 'LEAVING';
+
+export interface Blessing {
+  deity: DeityId;
+  name: string;
+  powerBonus: number;
+  defenseBonus: number;
+  expiresAtDay: number;
+}
+
+export interface Curse {
+  name: string;
+  penalty: number;
+  source: string;
+}
+
+export interface ThoughtEntry {
+  text: string;
+  day: number;
+}
+
+export interface Visitor {
+  id: string;
+  name: string;
+  race: Race;
+  gender: Gender;
+  tier: AdventurerTier;
+  advClass: AdventurerClass;
+  level: number;
+  xp: number;
+  xpToNext: number;
+  hp: number;
+  maxHp: number;
+  energy: number;
+  hunger: number; // 0 = satisfied, 100 = starving
+  mood: number; // 0..100
+  gold: number;
+  prestige: number;
+  // Equipment
+  weaponLevel: number;
+  weaponName: string;
+  armorLevel: number;
+  armorName: string;
+  mountLevel: number;
+  mountName: string;
+  potions: number;
+  // Buffs & debuffs
+  blessings: Blessing[];
+  curses: Curse[];
+  // Life & death
+  alive: boolean;
+  isFavorite?: boolean;
+  resurrectionCount: number;
+  diedAtDay: number | null;
+  deathCause: string | null;
+  deathBuildingId: string | null;
+  // Stats
+  dungeonsCleared: number;
+  questsCompleted: number;
+  monstersDefeated?: number;
+  totalSpent: number;
+  // Party
+  partyId: string | null;
+  // Spatial / movement
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  path: Array<{ x: number; y: number }>;
+  walkPhase: number;
+  facing: number; // -1 left, 1 right
+  inBoat?: boolean;
+  boatTimer?: number;
+  huntingMonsterId?: string | null;
+  // AI state
+  state: VisitorState;
+  targetBuildingId: string | null;
+  activityTimer: number;
+  activityLabel: string;
+  waitTimer: number;
+  questTimer: number;
+  raidGroupIds: string[];
+  lastCampId: string | null;
+  thoughtIcon: string | null;
+  thoughtIconTimer: number;
+  thoughts: ThoughtEntry[];
+  // Visual colors
+  cloakColor: string;
+  hairColor: string;
+  skinColor: string;
+  wantsToLeave: boolean;
+  parkTime: number;
+  inParkActionCount: number;
+}
+
+export interface Party {
+  id: string;
+  name: string;
+  bannerColor: string;
+  isLegendary: boolean;
+  memberIds: string[];
+  campBuildingId: string | null;
+  plannedDungeonId: string | null;
+  activity: 'camping' | 'exploring' | 'raiding' | 'questing';
+}
+
+export interface FloatingText {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  text: string;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+export interface Particle {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  size: number;
+  color: string;
+  alpha: number;
+  life: number;
+  maxLife: number;
+  kind: 'ember' | 'smoke' | 'sparkle' | 'blood' | 'slime' | 'spirit';
+}
+
+export interface LogEntry {
+  id: string;
+  day: number;
+  kind: 'victory' | 'death' | 'resurrect' | 'unlock' | 'legend' | 'quest' | 'build' | 'info' | 'warning';
+  message: string;
+  targetId?: string;
+  targetType?: 'visitor' | 'building' | 'party';
+}
+
+export type SelectedEntity =
+  | { type: 'visitor'; id: string }
+  | { type: 'building'; id: string }
+  | { type: 'monster'; id: string }
+  | { type: 'sector'; id: string }
+  | { type: 'tile'; x: number; y: number }
+  | null;
+
+export interface GameState {
+  version: number;
+  parkName: string;
+  mode: GameMode;
+  difficulty: Difficulty;
+  paused: boolean;
+  speed: 1 | 2 | 3;
+  day: number;
+  dayProgress: number; // 0..1
+  timeElapsed: number;
+  resources: Resources;
+  parkPrestige: number;
+  parkRating: number; // 0..100
+  gridSize: number;
+  tiles: Tile[][];
+  sectors: ExpansionSector[];
+  buildings: BuildingInstance[];
+  monsters: MonsterUnit[];
+  visitors: Visitor[];
+  parties: Party[];
+  floatingTexts: FloatingText[];
+  particles: Particle[];
+  logs: LogEntry[];
+  unlockedDungeons: string[];
+  autoResurrect: boolean;
+  totalRevenue: number;
+  totalDungeonsCleared: number;
+  totalDeaths: number;
+  totalResurrections: number;
+  nextVisitorTimer: number;
+  nextEventTimer: number;
+  activeEventLabel: string | null;
+  eventQueue?: MonsterKind[];
+  dailyUpkeepPaidDay: number;
+  gatePos: { x: number; y: number };
+  graveyardPos: { x: number; y: number };
+}
+
+export interface UISnapshot {
+  parkName: string;
+  mode: GameMode;
+  difficulty: Difficulty;
+  paused: boolean;
+  speed: 1 | 2 | 3;
+  day: number;
+  dayProgress: number;
+  resources: Resources;
+  parkPrestige: number;
+  parkRating: number;
+  aliveCount: number;
+  deadCount: number;
+  favoriteCount: number;
+  legendCount: number;
+  apprenticeCount: number;
+  partyCount: number;
+  onQuestCount: number;
+  totalRevenue: number;
+  totalDungeonsCleared: number;
+  totalDeaths: number;
+  totalResurrections: number;
+  autoResurrect: boolean;
+  unlockedDungeons: string[];
+  buildings: BuildingInstance[];
+  monsters: MonsterUnit[];
+  visitors: Visitor[];
+  parties: Party[];
+  sectors: ExpansionSector[];
+  logs: LogEntry[];
+  activeEventLabel: string | null;
+  dailyUpkeep: number;
+  materialGainPerDay: number;
+}

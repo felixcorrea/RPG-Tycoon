@@ -1,0 +1,6 @@
+{
+  "name": "Cidadela dos Heróis",
+  "description": "Simulador isométrico medieval de parque de aventureiros de RPG com acampamentos, bandos, comércio, treinamento, templos de ressurreição e masmorras progressivas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
