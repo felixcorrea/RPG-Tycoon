@@ -6,6 +6,7 @@ import {
   Lock,
   Map,
   MousePointer2,
+  Move,
   Pickaxe,
   Shield,
   Skull,
@@ -353,6 +354,22 @@ export const BottomDock: React.FC<BottomDockProps> = ({
         >
           <MousePointer2 className="w-4 h-4" />
           <span className="hidden md:inline">Inspecionar</span>
+        </button>
+
+        <button
+          onClick={() => {
+            onSelectCategory(null);
+            onSelectTool('move');
+          }}
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            tool === 'move'
+              ? 'bg-sky-700/90 text-white'
+              : 'text-[#d8ecff] hover:bg-white/10'
+          }`}
+          title="Mover / reposicionar aventureiros e instalações (M)"
+        >
+          <Move className="w-4 h-4" />
+          <span className="hidden md:inline">Mover</span>
         </button>
 
         <button

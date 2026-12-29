@@ -4615,6 +4615,129 @@ export function canPlaceBuilding(state: GameState, defId: string, x: number, y: 
   return { ok: true };
 }
 
+export function canMoveBuildingTo(
+  state: GameState,
+  buildingId: string,
+  x: number,
+  y: number
+): { ok: boolean; reason?: string } {
+  const b = state.buildings.find((bb) => bb.id === buildingId);
+  if (!b) return { ok: false, reason: 'Instalação não encontrada.' };
+  const def = BUILDINGS[b.defId];
+  if (!def) return { ok: false, reason: 'Instalação inválida.' };
+  if (b.defId === 'portao_real') {
+    return { ok: false, reason: 'O Portão Real não pode ser movido.' };
+  }
+  const t = state.tiles[y]?.[x];
+  if (!t) return { ok: false, reason: 'Fora do mapa.' };
+  if (!t.unlocked) return { ok: false, reason: 'Expanda este setor primeiro.' };
+  if (t.terrain === 'water') return { ok: false, reason: 'Não é possível posicionar sobre a água.' };
+  if (t.buildingId && t.buildingId !== b.id) return { ok: false, reason: 'Espaço já ocupado.' };
+  if (def.isBoatDock && !hasAdjacentWater(state, x, y)) {
+    return { ok: false, reason: 'O Cais de Barcos precisa ficar ao lado da água!' };
+  }
+  return { ok: true };
+}
+
+export function moveBuilding(
+  state: GameState,
+  buildingId: string,
+  x: number,
+  y: number
+): { ok: boolean; reason?: string } {
+  const check = canMoveBuildingTo(state, buildingId, x, y);
+  if (!check.ok) {
+    sound.error();
+    return check;
+  }
+  const b = state.buildings.find((bb) => bb.id === buildingId)!;
+  if (b.x === x && b.y === y) {
+    return { ok: true };
+  }
+  const oldTile = state.tiles[b.y]?.[b.x];
+  if (oldTile && oldTile.buildingId === b.id) {
+    oldTile.buildingId = null;
+  }
+  b.x = x;
+  b.y = y;
+  state.tiles[y][x].buildingId = b.id;
+  if (b.defId === 'cemiterio') {
+    state.graveyardPos = { x, y };
+  }
+  // Keep occupants inside the moved building and re-route approaching heroes
+  for (const v of state.visitors) {
+    if (v.targetBuildingId === b.id) {
+      if (v.state === 'IN_BUILDING') {
+        v.x = x;
+        v.y = y;
+        v.targetX = x;
+        v.targetY = y;
+      } else {
+        v.path = [];
+        v.targetX = x;
+        v.targetY = y;
+      }
+    }
+  }
+  spawnParticles(state, x, y, 'sparkle', 10, '#f4d36e');
+  addFloat(state, x, y, 'Reposicionado!', '#ffe082', 42);
+  sound.build();
+  return { ok: true };
+}
+
+export function canMoveVisitorTo(
+  state: GameState,
+  visitorId: string,
+  x: number,
+  y: number
+): { ok: boolean; reason?: string } {
+  const v = state.visitors.find((vv) => vv.id === visitorId);
+  if (!v || !v.alive) return { ok: false, reason: 'Aventureiro não disponível.' };
+  const t = state.tiles[y]?.[x];
+  if (!t) return { ok: false, reason: 'Fora do mapa.' };
+  if (!t.unlocked) return { ok: false, reason: 'Expanda este setor primeiro.' };
+  if (t.terrain === 'water' && !t.isBridge && !v.inBoat) {
+    return { ok: false, reason: 'Aventureiros a pé não podem ficar na água.' };
+  }
+  if (t.buildingId) return { ok: false, reason: 'Espaço ocupado por uma instalação.' };
+  return { ok: true };
+}
+
+export function moveVisitor(
+  state: GameState,
+  visitorId: string,
+  x: number,
+  y: number
+): { ok: boolean; reason?: string } {
+  const check = canMoveVisitorTo(state, visitorId, x, y);
+  if (!check.ok) {
+    sound.error();
+    return check;
+  }
+  const v = state.visitors.find((vv) => vv.id === visitorId)!;
+  v.x = x;
+  v.y = y;
+  v.targetX = x;
+  v.targetY = y;
+  v.path = [];
+  v.state = 'WANDERING';
+  v.targetBuildingId = null;
+  v.huntingMonsterId = null;
+  v.huntingAnimalId = null;
+  v.duelOpponentId = null;
+  v.activityLabel = 'Reposicionado';
+  v.activityTimer = 0.6;
+  const t = state.tiles[y][x];
+  if (v.inBoat && t.terrain !== 'water') {
+    v.inBoat = false;
+    v.boatReturning = false;
+  }
+  spawnParticles(state, x, y, 'sparkle', 8, '#9fe6ff');
+  addFloat(state, x, y, 'Movido!', '#9fe6ff', 38);
+  sound.coin();
+  return { ok: true };
+}
+
 export function placeBuilding(
   state: GameState,
   defId: string,

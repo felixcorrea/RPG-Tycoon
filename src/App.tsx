@@ -13,11 +13,14 @@ import {
   DEFAULT_MONSTER_SPAWN_CONFIG,
   demolishAt,
   expandSector,
+  getBuildingDisplayName,
   hasSavedGame,
   loadSavedGame,
   makeSnapshot,
   mergeBuildings,
+  moveBuilding,
   moveEventQueueItem,
+  moveVisitor,
   placeBuilding,
   placeMonster,
   placePath,
@@ -60,6 +63,7 @@ import { AudioState, MUSIC_TRACKS, sound } from './game/sound';
 import {
   Difficulty,
   GameState,
+  HeldEntity,
   MonsterKind,
   MonsterSpawnConfig,
   ParkRules,
@@ -93,6 +97,7 @@ export default function App() {
     DEFAULT_MONSTER_SPAWN_CONFIG
   );
   const [selectedEntity, setSelectedEntity] = useState<SelectedEntity>(null);
+  const [heldEntity, setHeldEntity] = useState<HeldEntity>(null);
 
   const [ledgerOpen, setLedgerOpen] = useState(false);
   const [ledgerTab, setLedgerTab] = useState<LedgerTab>('manage');
@@ -112,6 +117,8 @@ export default function App() {
   const hoverTileRef = useRef<{ x: number; y: number } | null>(null);
   const hoverVisitorIdRef = useRef<string | null>(null);
   const hoverMonsterIdRef = useRef<string | null>(null);
+  const hoverBuildingIdRef = useRef<string | null>(null);
+  const heldEntityRef = useRef<HeldEntity>(heldEntity);
 
   const dragRef = useRef<{
     active: boolean;
@@ -152,6 +159,9 @@ export default function App() {
   useEffect(() => {
     selectedEntityRef.current = selectedEntity;
   }, [selectedEntity]);
+  useEffect(() => {
+    heldEntityRef.current = heldEntity;
+  }, [heldEntity]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -236,6 +246,8 @@ export default function App() {
             hoverTile: hoverTileRef.current,
             hoverVisitorId: hoverVisitorIdRef.current,
             hoverMonsterId: hoverMonsterIdRef.current,
+            hoverBuildingId: hoverBuildingIdRef.current,
+            heldEntity: heldEntityRef.current,
           });
         }
       }
@@ -274,11 +286,27 @@ export default function App() {
         stateRef.current.paused = !stateRef.current.paused;
         syncSnapshot();
       } else if (e.code === 'Escape') {
+        if (heldEntityRef.current) {
+          setHeldEntity(null);
+          showToast('Movimento cancelado.');
+          return;
+        }
         setTool('inspect');
         setActiveCategory(null);
         setSelectedBuildId(null);
         setSelectedMonsterKind(null);
         setSelectedEntity(null);
+      } else if (e.code === 'KeyM') {
+        setActiveCategory(null);
+        setSelectedBuildId(null);
+        setSelectedMonsterKind(null);
+        if (toolRef.current === 'move') {
+          setHeldEntity(null);
+          setTool('inspect');
+        } else {
+          setTool('move');
+          showToast('Modo Mover: clique em um aventureiro ou instalação para segurar e reposicionar.');
+        }
       } else if (e.code === 'Digit1') {
         stateRef.current.paused = false;
         stateRef.current.speed = 1;
@@ -357,6 +385,7 @@ export default function App() {
     hoverTileRef.current = pick.tile;
     hoverVisitorIdRef.current = pick.visitor?.id || null;
     hoverMonsterIdRef.current = pick.monster?.id || null;
+    hoverBuildingIdRef.current = pick.building?.id || null;
 
     const drag = dragRef.current;
     if (!drag.active) return;
@@ -468,6 +497,50 @@ export default function App() {
     if (toolRef.current === 'sand') {
       if (placeSand(s, x, y)) {
         syncSnapshot();
+      }
+      return;
+    }
+
+    if (toolRef.current === 'move') {
+      const held = heldEntityRef.current;
+      if (held) {
+        if (held.type === 'building') {
+          const res = moveBuilding(s, held.id, x, y);
+          if (res.ok) {
+            setHeldEntity(null);
+            setSelectedEntity({ type: 'building', id: held.id });
+            syncSnapshot();
+            saveGame(s);
+          } else if (res.reason) {
+            showToast(res.reason);
+          }
+        } else {
+          const res = moveVisitor(s, held.id, x, y);
+          if (res.ok) {
+            setHeldEntity(null);
+            setSelectedEntity({ type: 'visitor', id: held.id });
+            syncSnapshot();
+            saveGame(s);
+          } else if (res.reason) {
+            showToast(res.reason);
+          }
+        }
+        return;
+      }
+      // Not holding anything yet: pick up visitor or building!
+      if (pick.visitor) {
+        setHeldEntity({ type: 'visitor', id: pick.visitor.id });
+        showToast(`Segurando ${pick.visitor.name} — mova o mouse e clique onde deseja soltar (Esc cancela).`);
+        return;
+      }
+      if (pick.building) {
+        if (pick.building.defId === 'portao_real') {
+          showToast('O Portão Real não pode ser movido.');
+          return;
+        }
+        setHeldEntity({ type: 'building', id: pick.building.id });
+        showToast(`Segurando ${getBuildingDisplayName(pick.building)} — clique no novo local (Esc cancela).`);
+        return;
       }
       return;
     }
@@ -805,6 +878,10 @@ export default function App() {
       ? 'cursor-cell'
       : tool === 'demolish'
       ? 'cursor-not-allowed'
+      : tool === 'move'
+      ? heldEntity
+        ? 'cursor-grabbing'
+        : 'cursor-grab'
       : 'cursor-grab active:cursor-grabbing';
 
   return (
@@ -817,10 +894,17 @@ export default function App() {
         onPointerUp={handlePointerUp}
         onPointerLeave={() => {
           hoverTileRef.current = null;
+          hoverBuildingIdRef.current = null;
           dragRef.current.active = false;
         }}
         onWheel={handleWheel}
-        onContextMenu={(e) => e.preventDefault()}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          if (heldEntityRef.current) {
+            setHeldEntity(null);
+            showToast('Movimento cancelado.');
+          }
+        }}
         className={`block w-full h-full touch-none pixelated ${cursorClass}`}
       />
 
@@ -935,6 +1019,14 @@ export default function App() {
             onUpgradeDungeon={handleUpgradeDungeon}
             onMergeBuilding={handleMergeBuilding}
             onUpgradeWildlife={handleUpgradeWildlife}
+            onPickUpEntity={(ent) => {
+              setActiveCategory(null);
+              setSelectedBuildId(null);
+              setSelectedMonsterKind(null);
+              setTool('move');
+              setHeldEntity(ent);
+              showToast('Mova o mouse e clique onde deseja posicionar (Esc / botão direito cancela).');
+            }}
           />
 
           <LedgerDrawer
@@ -965,6 +1057,9 @@ export default function App() {
             monsterSpawnConfig={monsterSpawnConfig}
             onSelectTool={(t) => {
               setTool(t);
+              if (t !== 'move') {
+                setHeldEntity(null);
+              }
               if (t !== 'build') {
                 setSelectedBuildId(null);
                 setSelectedMonsterKind(null);
@@ -984,8 +1079,20 @@ export default function App() {
             onChangeMonsterSpawnConfig={setMonsterSpawnConfig}
           />
 
+          {tool === 'move' && (
+            <div className="pointer-events-none fixed top-14 left-1/2 -translate-x-1/2 z-30 bg-sky-950/90 border border-sky-400/80 px-3.5 py-1 text-[11px] font-semibold text-sky-100">
+              {heldEntity
+                ? 'Segurando item — mova o mouse e clique em um local válido (Esc ou botão direito cancela)'
+                : 'Modo Mover: clique em um aventureiro ou instalação para segurar'}
+            </div>
+          )}
+
           {snapshot.activeEventLabel && (
-            <div className="pointer-events-none fixed top-14 left-1/2 -translate-x-1/2 z-30 bg-rose-950/90 border-2 border-rose-400 px-3.5 py-1 text-[11px] font-semibold text-[#ffe4dc]">
+            <div
+              className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 bg-rose-950/90 border-2 border-rose-400 px-3.5 py-1 text-[11px] font-semibold text-[#ffe4dc] ${
+                tool === 'move' ? 'top-24' : 'top-14'
+              }`}
+            >
               ⚔ {snapshot.activeEventLabel}
             </div>
           )}

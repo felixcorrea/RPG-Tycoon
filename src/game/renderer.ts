@@ -1,5 +1,13 @@
 import { BUILDINGS, GRID_SIZE, MONSTER_DEFS, TILE_H, TILE_W } from './catalog';
-import { canPlaceBuilding, canPlaceMonster, getSectorCost, isSectorAvailable } from './engine';
+import {
+  canMoveBuildingTo,
+  canMoveVisitorTo,
+  canPlaceBuilding,
+  canPlaceMonster,
+  getBuildingDisplayName,
+  getSectorCost,
+  isSectorAvailable,
+} from './engine';
 import {
   getAnimalSprite,
   getBoatSprite,
@@ -12,6 +20,7 @@ import {
 import {
   BuildingInstance,
   GameState,
+  HeldEntity,
   MonsterKind,
   MonsterSpawnConfig,
   MonsterUnit,
@@ -38,6 +47,8 @@ export interface RenderContextOptions {
   hoverTile: { x: number; y: number } | null;
   hoverVisitorId: string | null;
   hoverMonsterId: string | null;
+  hoverBuildingId: string | null;
+  heldEntity: HeldEntity;
 }
 
 const PIXEL_SCALE = 2; // Crisp 2x pixel-art chunky pixels on screen!
@@ -840,6 +851,75 @@ export function renderWorld(
       ctx.fill();
       ctx.lineWidth = 2;
       ctx.stroke();
+    } else if (opts.tool === 'move') {
+      if (opts.heldEntity?.type === 'building') {
+        const b = state.buildings.find((bb) => bb.id === opts.heldEntity?.id);
+        if (b) {
+          const check = canMoveBuildingTo(state, b.id, opts.hoverTile.x, opts.hoverTile.y);
+          ctx.fillStyle = check.ok ? 'rgba(122, 232, 128, 0.38)' : 'rgba(235, 92, 82, 0.42)';
+          ctx.strokeStyle = check.ok ? '#7ae880' : '#ff6b54';
+          ctx.fill();
+          ctx.lineWidth = 2.4;
+          ctx.stroke();
+          ctx.save();
+          ctx.globalAlpha = check.ok ? 0.86 : 0.55;
+          drawSprite(ctx, getBuildingSprite(b.defId, b.mergeTier || 1), sx, sy - 6, PIXEL_SCALE);
+          ctx.restore();
+          ctx.fillStyle = 'rgba(20, 14, 10, 0.86)';
+          const label = check.ok ? 'Clique p/ soltar aqui' : check.reason || 'Indisponível';
+          ctx.font = '700 9.5px "JetBrains Mono", monospace';
+          const tw = ctx.measureText(label).width + 10;
+          ctx.fillRect(Math.round(sx - tw / 2), Math.round(sy + 14), Math.round(tw), 15);
+          ctx.strokeStyle = check.ok ? '#7ae880' : '#ff6b54';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(Math.round(sx - tw / 2), Math.round(sy + 14), Math.round(tw), 15);
+          ctx.fillStyle = check.ok ? '#c8ffca' : '#ffb8ae';
+          ctx.textAlign = 'center';
+          ctx.fillText(label, sx, sy + 24.5);
+        }
+      } else if (opts.heldEntity?.type === 'visitor') {
+        const v = state.visitors.find((vv) => vv.id === opts.heldEntity?.id);
+        if (v) {
+          const check = canMoveVisitorTo(state, v.id, opts.hoverTile.x, opts.hoverTile.y);
+          ctx.fillStyle = check.ok ? 'rgba(110, 214, 255, 0.36)' : 'rgba(235, 92, 82, 0.42)';
+          ctx.strokeStyle = check.ok ? '#7fe0ff' : '#ff6b54';
+          ctx.fill();
+          ctx.lineWidth = 2.4;
+          ctx.stroke();
+          ctx.fillStyle = 'rgba(15, 18, 22, 0.36)';
+          ctx.beginPath();
+          ctx.ellipse(sx, sy + 2, 10, 5, 0, 0, Math.PI * 2);
+          ctx.fill();
+          const lift = 10 + Math.sin(t * 7) * 2.5;
+          ctx.save();
+          ctx.globalAlpha = check.ok ? 0.94 : 0.58;
+          drawSprite(
+            ctx,
+            getHeroSprite(v.advClass, v.race, v.cloakColor, v.skinColor, v.hairColor, v.mountLevel),
+            sx,
+            sy - lift,
+            PIXEL_SCALE
+          );
+          ctx.restore();
+          ctx.fillStyle = 'rgba(20, 14, 10, 0.86)';
+          const label = check.ok ? `Soltar ${v.name}` : check.reason || 'Indisponível';
+          ctx.font = '700 9.5px "JetBrains Mono", monospace';
+          const tw = ctx.measureText(label).width + 10;
+          ctx.fillRect(Math.round(sx - tw / 2), Math.round(sy + 14), Math.round(tw), 15);
+          ctx.strokeStyle = check.ok ? '#7fe0ff' : '#ff6b54';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(Math.round(sx - tw / 2), Math.round(sy + 14), Math.round(tw), 15);
+          ctx.fillStyle = check.ok ? '#d2f4ff' : '#ffb8ae';
+          ctx.textAlign = 'center';
+          ctx.fillText(label, sx, sy + 24.5);
+        }
+      } else {
+        ctx.fillStyle = 'rgba(255, 224, 120, 0.16)';
+        ctx.strokeStyle = '#ffe066';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
     } else if (opts.tool === 'inspect') {
       ctx.strokeStyle = 'rgba(255, 240, 195, 0.65)';
       ctx.lineWidth = 1.6;
@@ -875,16 +955,44 @@ export function renderWorld(
     if (sx < visLeft - 40 || sx > visRight + 40 || sy < visTop - 80 || sy > visBottom + 80) continue;
     const { rx, ry } = rotateGridCoords(b.x, b.y, rot);
     const isSel = opts.selectedEntity?.type === 'building' && opts.selectedEntity.id === b.id;
+    const isHeld = opts.heldEntity?.type === 'building' && opts.heldEntity.id === b.id;
+    const isHover = opts.hoverBuildingId === b.id && !isHeld && !opts.heldEntity;
     items.push({
       depth: rx + ry,
       draw: () => {
+        const def = BUILDINGS[b.defId];
+        if (isHeld) {
+          ctx.save();
+          ctx.setLineDash([4, 3]);
+          drawDiamond(ctx, sx, sy, TILE_W - 2, TILE_H - 1);
+          ctx.fillStyle = 'rgba(255, 224, 102, 0.12)';
+          ctx.fill();
+          ctx.strokeStyle = '#ffe066';
+          ctx.lineWidth = 1.8;
+          ctx.stroke();
+          ctx.restore();
+        }
         if (isSel) {
           drawDiamond(ctx, sx, sy, TILE_W - 2, TILE_H - 1);
           ctx.strokeStyle = '#ffe066';
           ctx.lineWidth = 2.6;
           ctx.stroke();
+        } else if (isHover) {
+          drawDiamond(ctx, sx, sy, TILE_W, TILE_H);
+          ctx.fillStyle = opts.tool === 'move' ? 'rgba(130, 232, 255, 0.22)' : 'rgba(255, 228, 120, 0.22)';
+          ctx.fill();
+          ctx.strokeStyle = opts.tool === 'move' ? '#7fe0ff' : '#ffe87a';
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+          // Extra crisp bottom-edge underline emphasis along the diamond base
+          ctx.beginPath();
+          ctx.moveTo(sx - TILE_W / 2, sy);
+          ctx.lineTo(sx, sy + TILE_H / 2 + 1);
+          ctx.lineTo(sx + TILE_W / 2, sy);
+          ctx.strokeStyle = opts.tool === 'move' ? '#c8f4ff' : '#fff7c2';
+          ctx.lineWidth = 3.2;
+          ctx.stroke();
         }
-        const def = BUILDINGS[b.defId];
         if (def && !b.isOpen && !def.isSpecial && def.category !== 'decor') {
           const blink = Math.sin(t * (b.closedByEvent ? 8.5 : 5.5) + b.x) > 0;
           drawDiamond(ctx, sx, sy, TILE_W + 2, TILE_H + 1);
@@ -902,6 +1010,8 @@ export function renderWorld(
           ctx.fill();
           ctx.restore();
         }
+        ctx.save();
+        if (isHeld) ctx.globalAlpha = 0.28;
         // Soft pixel shadow oval
         ctx.fillStyle = 'rgba(18, 22, 12, 0.30)';
         ctx.beginPath();
@@ -931,6 +1041,24 @@ export function renderWorld(
           ctx.strokeRect(Math.round(sx - 18), Math.round(sy - 34), 9, 6);
         }
         drawBuildingAnimatedOverlay(ctx, b, state, t, rot);
+        ctx.restore();
+        if (isHover && def) {
+          const closedTag = !b.isOpen && !def.isSpecial && def.category !== 'decor' ? ' (Fechada)' : '';
+          const moveTag = opts.tool === 'move' && b.defId !== 'portao_real' ? ' · Mover' : '';
+          const label = `${getBuildingDisplayName(b)}${closedTag}${moveTag}`;
+          ctx.font = '700 9.5px "JetBrains Mono", monospace';
+          const tw = ctx.measureText(label).width + 10;
+          const lx = Math.round(sx - tw / 2);
+          const ly = Math.round(sy + 14);
+          ctx.fillStyle = 'rgba(20, 14, 10, 0.88)';
+          ctx.fillRect(lx, ly, Math.round(tw), 15);
+          ctx.strokeStyle = closedTag ? '#ff6b54' : opts.tool === 'move' ? '#7fe0ff' : '#ffe87a';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(lx, ly, Math.round(tw), 15);
+          ctx.fillStyle = closedTag ? '#ffd0c7' : '#fff5cf';
+          ctx.textAlign = 'center';
+          ctx.fillText(label, sx, ly + 10.5);
+        }
       },
     });
   }
@@ -986,13 +1114,23 @@ export function renderWorld(
   for (const v of state.visitors) {
     if (!v.alive || v.state === 'IN_BUILDING' || v.state === 'ON_QUEST') continue;
     const { rx, ry } = rotateGridCoords(v.x, v.y, rot);
+    const isHeld = opts.heldEntity?.type === 'visitor' && opts.heldEntity.id === v.id;
     const isSel =
       (opts.selectedEntity?.type === 'visitor' && opts.selectedEntity.id === v.id) ||
-      opts.hoverVisitorId === v.id;
+      (opts.hoverVisitorId === v.id && !isHeld);
     const isSameParty = !!selectedPartyId && v.partyId === selectedPartyId;
     items.push({
       depth: rx + ry + 0.28,
-      draw: () => drawVisitor(ctx, v, t, isSel, isSameParty, rot),
+      draw: () => {
+        if (isHeld) {
+          ctx.save();
+          ctx.globalAlpha = 0.25;
+          drawVisitor(ctx, v, t, false, isSameParty, rot);
+          ctx.restore();
+        } else {
+          drawVisitor(ctx, v, t, isSel, isSameParty, rot);
+        }
+      },
     });
   }
 
@@ -1168,34 +1306,61 @@ export function pickEntityAtScreen(
     }
   }
 
-  // 2. Check exact tile building first
+  // 2. Check exact tile footprint first (so clicking anywhere in a building's space selects it!)
   const tile = screenToGrid(clientX, clientY, rect, cam);
   const tObj = state.tiles[tile.y]?.[tile.x];
-  let building = tObj?.buildingId
+  const tileBuilding = tObj?.buildingId
     ? state.buildings.find((b) => b.id === tObj.buildingId) || null
     : null;
+  const tileDef = tileBuilding ? BUILDINGS[tileBuilding.defId] : null;
+  const tileIsInteractive = !!tileBuilding && !!tileDef && tileDef.category !== 'decor';
 
-  // 3. Check front-to-back pixel sprite bounding boxes using rotated depth!
-  let spriteHit: BuildingInstance | null = null;
-  let bestDepth = -Infinity;
+  // 3. Check front-to-back pixel sprite bounding boxes, prioritizing interactive buildings over decorative trees!
+  let interactiveSpriteHit: BuildingInstance | null = null;
+  let bestInteractiveDepth = -Infinity;
+  let decorSpriteHit: BuildingInstance | null = null;
+  let bestDecorDepth = -Infinity;
   for (const b of state.buildings) {
+    const def = BUILDINGS[b.defId];
+    if (!def) continue;
     const sp = getBuildingSprite(b.defId, b.mergeTier || 1);
     const { sx, sy } = gridToIso(b.x, b.y, rot);
     const left = sx - sp.anchorX * PIXEL_SCALE;
     const right = left + sp.w * PIXEL_SCALE;
     const top = sy - sp.anchorY * PIXEL_SCALE;
     const bottom = top + sp.h * PIXEL_SCALE;
-    if (px >= left + 2 && px <= right - 2 && py >= top + 2 && py <= bottom - 2) {
+    // Slightly tighter box for decor trees so they don't steal clicks from neighbors
+    const pad = def.category === 'decor' ? 6 : 1;
+    if (px >= left + pad && px <= right - pad && py >= top + pad && py <= bottom - pad) {
       const { rx, ry } = rotateGridCoords(b.x, b.y, rot);
       const depth = rx + ry;
-      if (depth > bestDepth) {
-        bestDepth = depth;
-        spriteHit = b;
+      if (def.category === 'decor') {
+        if (depth > bestDecorDepth) {
+          bestDecorDepth = depth;
+          decorSpriteHit = b;
+        }
+      } else {
+        if (depth > bestInteractiveDepth) {
+          bestInteractiveDepth = depth;
+          interactiveSpriteHit = b;
+        }
       }
     }
   }
-  if (spriteHit) {
-    building = spriteHit;
+
+  let building: BuildingInstance | null = null;
+  if (tileIsInteractive) {
+    // Exact tile space of an interactive building ALWAYS wins over overlapping trees!
+    building = tileBuilding;
+  } else if (interactiveSpriteHit) {
+    // Clicking upper walls/roof of an interactive building still selects it cleanly
+    building = interactiveSpriteHit;
+  } else if (tileBuilding) {
+    // Decorative building occupying this exact tile
+    building = tileBuilding;
+  } else if (decorSpriteHit) {
+    // Fallback to decorative sprite hit
+    building = decorSpriteHit;
   }
 
   return { visitor: closestV, monster: closestM, building, tile };

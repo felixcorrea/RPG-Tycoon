@@ -80,7 +80,12 @@ export type Difficulty = 'bebezinho' | 'easy' | 'normal' | 'hard' | 'hardcore';
 
 export type GameMode = 'TITLE' | 'PLAYING';
 
-export type ToolMode = 'inspect' | 'path' | 'water' | 'sand' | 'demolish' | 'expand' | 'build';
+export type ToolMode = 'inspect' | 'move' | 'path' | 'water' | 'sand' | 'demolish' | 'expand' | 'build';
+
+export type HeldEntity =
+  | { type: 'visitor'; id: string }
+  | { type: 'building'; id: string }
+  | null;
 
 export type BuildingCategory =
   | 'camp'

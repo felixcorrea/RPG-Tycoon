@@ -6,6 +6,7 @@ import {
   Crown,
   Dices,
   Heart,
+  Move,
   Pencil,
   Skull,
   Sparkles,
@@ -74,6 +75,7 @@ interface InspectorPanelProps {
   onUpgradeDungeon: (buildingId: string, kind: 'floor' | 'boss' | 'treasure' | 'trap') => void;
   onMergeBuilding: (buildingId: string, neighborId?: string) => void;
   onUpgradeWildlife: (buildingId: string) => void;
+  onPickUpEntity: (ent: { type: 'visitor' | 'building'; id: string }) => void;
 }
 
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
@@ -103,6 +105,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onUpgradeDungeon,
   onMergeBuilding,
   onUpgradeWildlife,
+  onPickUpEntity,
 }) => {
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState('');
@@ -232,6 +235,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               </div>
             </div>
             <div className="flex items-center gap-0.5 shrink-0">
+              {v.alive && (
+                <button
+                  onClick={() => onPickUpEntity({ type: 'visitor', id: v.id })}
+                  title="Mover aventureiro pelo mapa"
+                  className="p-1 text-[#5c4528] hover:bg-sky-700/15 hover:text-sky-900 transition-colors cursor-pointer"
+                >
+                  <Move className="w-4 h-4" />
+                </button>
+              )}
               <button
                 onClick={() => onToggleFavorite(v.id)}
                 title={v.isFavorite ? 'Remover dos favoritos' : 'Marcar como favorito'}
@@ -720,12 +732,24 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   : def.description}
               </div>
             </div>
-            <button
-              onClick={onClose}
-              className="p-1 hover:bg-black/10 text-[#4d3b23] cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-0.5 shrink-0">
+              {b.defId !== 'portao_real' && (
+                <button
+                  onClick={() => onPickUpEntity({ type: 'building', id: b.id })}
+                  title="Mover / reposicionar instalação no mapa"
+                  className="p-1 text-[#5c4528] hover:bg-sky-700/15 hover:text-sky-900 transition-colors cursor-pointer"
+                >
+                  <Move className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                onClick={onClose}
+                className="p-1 hover:bg-black/10 text-[#4d3b23] cursor-pointer"
+                title="Fechar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
           <div className="flex items-center gap-3">
             <div className="border-2 border-[#8f6f3b] bg-[#d8c499] p-1 shrink-0 shadow-inner">
