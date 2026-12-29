@@ -1,6 +1,7 @@
 import { BUILDINGS, GRID_SIZE, MONSTER_DEFS, TILE_H, TILE_W } from './catalog';
 import { canPlaceBuilding, canPlaceMonster, getSectorCost, isSectorAvailable } from './engine';
 import {
+  getAnimalSprite,
   getBoatSprite,
   getBuildingSprite,
   getHeroSprite,
@@ -496,13 +497,13 @@ function drawMonster(
     drawDiamond(ctx, p2.sx, p2.sy, TILE_W - 4, TILE_H - 2);
     ctx.fillStyle = `rgba(168, 59, 245, ${isSelected ? 0.35 : 0.16 * pulse})`;
     ctx.fill();
-    ctx.strokeStyle = isSelected ? '#ffffff' : isCal ? '#d980ff' : '#ff5242';
+    ctx.strokeStyle = isSelected ? '#ffffff' : m.customTint || (isCal ? '#d980ff' : '#ff5242');
     ctx.lineWidth = isSelected ? 2.4 : 1.8;
     ctx.stroke();
-  } else if (m.isEvent || isSelected) {
+  } else if (m.isEvent || isSelected || m.customTint) {
     const rx = m.kind === 'dragao' ? 24 : 18;
     const ry = m.kind === 'dragao' ? 12 : 9;
-    ctx.strokeStyle = isSelected ? '#ffffff' : '#ff5242';
+    ctx.strokeStyle = isSelected ? '#ffffff' : m.customTint || '#ff5242';
     ctx.lineWidth = isSelected ? 2.4 : 2;
     ctx.beginPath();
     ctx.ellipse(sx, sy + 2, rx, ry, 0, 0, Math.PI * 2);
@@ -907,7 +908,50 @@ export function renderWorld(
         ctx.ellipse(sx + 2, sy + 4, 24, 11, 0, 0, Math.PI * 2);
         ctx.fill();
         drawSprite(ctx, getBuildingSprite(b.defId), sx, sy, PIXEL_SCALE);
+        if (b.bannerColor) {
+          ctx.fillStyle = '#1b140d';
+          ctx.fillRect(Math.round(sx - 20), Math.round(sy - 34), 2, 16);
+          ctx.fillStyle = b.bannerColor;
+          ctx.fillRect(Math.round(sx - 18), Math.round(sy - 34), 9, 6);
+          ctx.strokeStyle = '#f4d36e';
+          ctx.lineWidth = 0.8;
+          ctx.strokeRect(Math.round(sx - 18), Math.round(sy - 34), 9, 6);
+        }
         drawBuildingAnimatedOverlay(ctx, b, state, t, rot);
+      },
+    });
+  }
+
+  for (const a of state.animals || []) {
+    const { sx, sy } = gridToIso(a.x, a.y, rot);
+    if (sx < visLeft - 32 || sx > visRight + 32 || sy < visTop - 32 || sy > visBottom + 32) continue;
+    const { rx, ry } = rotateGridCoords(a.x, a.y, rot);
+    items.push({
+      depth: rx + ry + 0.19,
+      draw: () => {
+        const sp = getAnimalSprite(a.kind, a.tier);
+        const hop = a.isAquatic ? Math.sin(t * 2.8 + a.x) * 1.4 : Math.abs(Math.sin(t * 3.8 + a.x * 2)) * 1.6;
+        ctx.save();
+        if (a.hiddenTimer > 0) ctx.globalAlpha = 0.35;
+        if (!a.isAquatic) {
+          ctx.fillStyle = 'rgba(18, 22, 12, 0.25)';
+          ctx.fillRect(Math.round(sx - 5), Math.round(sy - 1), 10, 3);
+        }
+        if (a.tier >= 2) {
+          ctx.strokeStyle = a.tier >= 4 ? '#ffd86b' : a.tier === 3 ? '#ff9f43' : '#9bf07f';
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.ellipse(sx, sy + 1, 9, 4.5, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        drawSprite(ctx, sp, sx, sy - hop, PIXEL_SCALE * 0.9, a.facing < 0);
+        if (a.tier >= 2 && a.hiddenTimer <= 0) {
+          ctx.fillStyle = '#ffd86b';
+          ctx.font = '700 8px "JetBrains Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText('★'.repeat(Math.min(3, a.tier - 1)), sx, sy - 20 - hop);
+        }
+        ctx.restore();
       },
     });
   }

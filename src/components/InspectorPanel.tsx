@@ -4,9 +4,9 @@ import {
   Church,
   Coins,
   Crown,
+  Dices,
   Heart,
   Pencil,
-  Shield,
   Skull,
   Sparkles,
   Star,
@@ -16,11 +16,21 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { BUILDINGS, DUNGEON_ORDER, MONSTER_DEFS } from '../game/catalog';
+import {
+  ATTR_ORDER,
+  ATTR_SHORT,
+  BUILDINGS,
+  DUNGEON_ORDER,
+  MONSTER_DEFS,
+} from '../game/catalog';
 import {
   canAfford,
+  getAttrMod,
   getBuildingDisplayName,
+  getDungeonEffectiveStats,
   getDungeonUnlockStatus,
+  getDungeonUpgradeCosts,
+  getEffectiveAttr,
   getMonsterPower,
   getMonsterUpgradeCosts,
   getSectorCost,
@@ -30,6 +40,8 @@ import {
 } from '../game/engine';
 import { GameState, SelectedEntity } from '../game/types';
 import { BuildingSpriteThumb, HeroSpriteThumb, MonsterSpriteThumb } from './SpriteThumb';
+
+const SWATCH_COLORS = ['#c4453a', '#3574c4', '#38995a', '#c99732', '#7e49b8', '#2f969e'];
 
 interface InspectorPanelProps {
   gameState: GameState;
@@ -51,6 +63,11 @@ interface InspectorPanelProps {
   onUpgradeMonsterLevel: (monsterId: string) => void;
   onUpgradeMonsterPack: (monsterId: string) => void;
   onUpgradeMonsterGear: (monsterId: string, slot: 'weapon' | 'armor') => void;
+  onSetVisitorCloakColor: (visitorId: string, color: string) => void;
+  onSetVisitorTitle: (visitorId: string, title: string) => void;
+  onSetBuildingBannerColor: (buildingId: string, color?: string) => void;
+  onSetMonsterTint: (monsterId: string, color?: string) => void;
+  onUpgradeDungeon: (buildingId: string, kind: 'floor' | 'boss' | 'treasure' | 'trap') => void;
 }
 
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
@@ -73,13 +90,22 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onUpgradeMonsterLevel,
   onUpgradeMonsterPack,
   onUpgradeMonsterGear,
+  onSetVisitorCloakColor,
+  onSetVisitorTitle,
+  onSetBuildingBannerColor,
+  onSetMonsterTint,
+  onUpgradeDungeon,
 }) => {
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState('');
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [draftTitle, setDraftTitle] = useState('');
 
   useEffect(() => {
     setEditing(false);
     setDraftName('');
+    setEditingTitle(false);
+    setDraftTitle('');
   }, [selected?.type, selected && 'id' in selected ? selected.id : null]);
 
   if (!selected) return null;
@@ -100,21 +126,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           .filter((x): x is NonNullable<typeof x> => !!x && x.id !== v.id)
       : [];
 
+    const diceRolls = v.diceRolls || [];
+    const statGear = v.statGear || [];
+
     return (
-      <aside className="pointer-events-auto parchment-panel fixed top-16 left-3 bottom-24 w-[300px] md:w-[320px] z-30 flex flex-col overflow-hidden">
-        <div className="px-4 py-3 border-b border-[#b59761]/50 flex items-start justify-between gap-2 bg-[#e8d5ad]/70">
-          <div className="flex items-start gap-2.5 min-w-0">
-            <div className="border border-[#9e7d47] bg-[#d8c499] p-0.5 shrink-0">
-              <HeroSpriteThumb
-                advClass={v.advClass}
-                race={v.race}
-                cloakColor={v.cloakColor}
-                skinColor={v.skinColor}
-                hairColor={v.hairColor}
-                mountLevel={v.mountLevel}
-                size={46}
-              />
-            </div>
+      <aside className="pointer-events-auto parchment-panel fixed top-16 left-3 bottom-24 w-[316px] md:w-[336px] z-30 flex flex-col overflow-hidden">
+        <div className="px-4 py-3 border-b border-[#b59761]/50 bg-[#e8d5ad]/70 space-y-2.5">
+          <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
               {editing ? (
                 <form
@@ -161,6 +179,39 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   </button>
                 </div>
               )}
+              {editingTitle ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    onSetVisitorTitle(v.id, draftTitle);
+                    setEditingTitle(false);
+                  }}
+                  className="flex items-center gap-1 mt-1"
+                >
+                  <input
+                    autoFocus
+                    type="text"
+                    maxLength={28}
+                    placeholder="Título / alcunha"
+                    value={draftTitle}
+                    onChange={(e) => setDraftTitle(e.target.value)}
+                    className="w-full px-1.5 py-0.5 text-[11px] bg-[#fff8e6] border border-[#8f6f3b] text-[#2b1f13]"
+                  />
+                  <button type="submit" className="p-0.5 bg-emerald-800 text-white cursor-pointer">
+                    <Check className="w-3 h-3" />
+                  </button>
+                </form>
+              ) : (
+                <button
+                  onClick={() => {
+                    setDraftTitle(v.customTitle || '');
+                    setEditingTitle(true);
+                  }}
+                  className="text-[10.5px] italic text-[#7a572a] hover:underline cursor-pointer"
+                >
+                  {v.customTitle ? `«${v.customTitle}»` : '+ Adicionar título'}
+                </button>
+              )}
               <div className="text-[11px] text-[#634c2e] mt-0.5 flex flex-wrap items-center gap-1">
                 <span>{v.tier}</span>
                 <span>·</span>
@@ -168,50 +219,91 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 <span>·</span>
                 <span className="font-mono-num">Nv. {v.level}</span>
               </div>
-              <div className="text-[11px] text-[#755c3c]">
+              <div className="text-[10.5px] text-[#755c3c]">
                 {v.race} · {v.gender}
               </div>
             </div>
+            <div className="flex items-center gap-0.5 shrink-0">
+              <button
+                onClick={() => onToggleFavorite(v.id)}
+                title={v.isFavorite ? 'Remover dos favoritos' : 'Marcar como favorito'}
+                className={`p-1 transition-colors cursor-pointer ${
+                  v.isFavorite
+                    ? 'text-amber-600 hover:bg-amber-600/15'
+                    : 'text-[#6e5a3d] hover:bg-black/10 hover:text-amber-700'
+                }`}
+              >
+                <Star className={`w-4 h-4 ${v.isFavorite ? 'fill-amber-500' : ''}`} />
+              </button>
+              <button
+                onClick={onClose}
+                className="p-1 hover:bg-black/10 text-[#4d3b23] cursor-pointer"
+                title="Fechar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
-          <div className="flex items-center gap-0.5 shrink-0">
-            <button
-              onClick={() => onToggleFavorite(v.id)}
-              title={v.isFavorite ? 'Remover dos favoritos' : 'Marcar como favorito'}
-              className={`p-1 transition-colors cursor-pointer ${
-                v.isFavorite
-                  ? 'text-amber-600 hover:bg-amber-600/15'
-                  : 'text-[#6e5a3d] hover:bg-black/10 hover:text-amber-700'
-              }`}
-            >
-              <Star className={`w-4 h-4 ${v.isFavorite ? 'fill-amber-500' : ''}`} />
-            </button>
-            <button
-              onClick={onClose}
-              className="p-1 hover:bg-black/10 text-[#4d3b23] cursor-pointer"
-              title="Fechar"
-            >
-              <X className="w-4 h-4" />
-            </button>
+
+          {/* Large portrait showcase + cloak customization */}
+          <div className="flex items-center gap-3">
+            <div className="border-2 border-[#8f6f3b] bg-[#d8c499] p-1 shrink-0 shadow-inner">
+              <HeroSpriteThumb
+                advClass={v.advClass}
+                race={v.race}
+                cloakColor={v.cloakColor}
+                skinColor={v.skinColor}
+                hairColor={v.hairColor}
+                mountLevel={v.mountLevel}
+                size={88}
+              />
+            </div>
+            <div className="flex-1 min-w-0 space-y-1.5 text-[10.5px]">
+              <div className="text-[#5c4528] font-semibold">Cor da capa</div>
+              <div className="flex flex-wrap gap-1">
+                {SWATCH_COLORS.map((col) => (
+                  <button
+                    key={col}
+                    onClick={() => onSetVisitorCloakColor(v.id, col)}
+                    title={`Capa ${col}`}
+                    className={`w-4.5 h-4.5 border cursor-pointer ${
+                      v.cloakColor === col ? 'border-[#2b1f13] ring-1 ring-amber-400 scale-110' : 'border-[#6e5a3d]'
+                    }`}
+                    style={{ backgroundColor: col }}
+                  />
+                ))}
+              </div>
+              {v.alive && (
+                <button
+                  onClick={() => onFocusPos(v.x, v.y)}
+                  className="text-[#785322] underline hover:text-[#4d3210] cursor-pointer font-semibold"
+                >
+                  Centralizar no mapa
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
         <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 text-xs">
-          {/* Status line */}
-          <div className="flex items-center justify-between text-[11px] pb-2 border-b border-[#b59761]/35">
-            <span className="font-semibold text-[#3d2d1b]">
+          {/* Status & RCT2 Desire line */}
+          <div className="pb-2 border-b border-[#b59761]/35 space-y-1 text-[11px]">
+            <div className="font-semibold text-[#3d2d1b]">
               {v.alive ? v.activityLabel : `Caído (${v.deathCause || 'Desconhecido'})`}
-            </span>
-            {v.alive && (
-              <button
-                onClick={() => onFocusPos(v.x, v.y)}
-                className="text-[#785322] underline hover:text-[#4d3210] cursor-pointer shrink-0"
-              >
-                Centralizar
-              </button>
+            </div>
+            {v.alive && v.desireLabel && (
+              <div className="text-[#6e4a1f]">
+                Vontade: <span className="font-semibold">{v.desireLabel}</span>
+              </div>
+            )}
+            {(v.debtGold || 0) > 0 && (
+              <div className="p-1.5 bg-amber-900/15 border border-amber-800/40 text-amber-950 font-semibold">
+                Dívida ao parque: <span className="font-mono-num">{v.debtGold}o</span> (descontada ao ganhar ouro)
+              </div>
             )}
           </div>
 
-          {/* Core bars */}
+          {/* Core needs bars (RCT2 style) */}
           <div className="space-y-2">
             <div>
               <div className="flex justify-between text-[11px] mb-0.5">
@@ -225,9 +317,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 />
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-3 gap-2">
               <div>
-                <div className="flex justify-between text-[10.5px] mb-0.5">
+                <div className="flex justify-between text-[10px] mb-0.5">
                   <span>Energia</span>
                   <span className="font-mono-num">{Math.round(v.energy)}%</span>
                 </div>
@@ -236,7 +328,19 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </div>
               </div>
               <div>
-                <div className="flex justify-between text-[10.5px] mb-0.5">
+                <div className="flex justify-between text-[10px] mb-0.5">
+                  <span>Fome</span>
+                  <span className="font-mono-num">{Math.round(v.hunger)}%</span>
+                </div>
+                <div className="h-1.5 bg-[#cbb58d] overflow-hidden">
+                  <div
+                    className={`h-full ${v.hunger > 70 ? 'bg-rose-700' : 'bg-orange-600'}`}
+                    style={{ width: `${v.hunger}%` }}
+                  />
+                </div>
+              </div>
+              <div>
+                <div className="flex justify-between text-[10px] mb-0.5">
                   <span>Humor</span>
                   <span className="font-mono-num">{Math.round(v.mood)}%</span>
                 </div>
@@ -259,29 +363,66 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </div>
           </div>
 
-          {/* Wealth & Prestige */}
-          <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[#b59761]/35 text-center">
+          {/* Wealth & Renown */}
+          <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-[#b59761]/35 text-center">
             <div>
-              <div className="text-[10px] text-[#6b5437]">Ouro</div>
+              <div className="text-[9.5px] text-[#6b5437]">Ouro</div>
               <div className="font-mono-num font-bold text-[#2f2214]">{Math.round(v.gold)}</div>
             </div>
             <div>
-              <div className="text-[10px] text-[#6b5437]">Prestígio</div>
+              <div className="text-[9.5px] text-[#6b5437]">Renome</div>
+              <div className="font-mono-num font-bold text-amber-900">{v.renown || 0}</div>
+            </div>
+            <div>
+              <div className="text-[9.5px] text-[#6b5437]">Prestígio</div>
               <div className="font-mono-num font-bold text-[#2f2214]">{v.prestige}</div>
             </div>
             <div>
-              <div className="text-[10px] text-[#6b5437]">Ressurr.</div>
+              <div className="text-[9.5px] text-[#6b5437]">Ressurr.</div>
               <div className="font-mono-num font-bold text-[#2f2214]">{v.resurrectionCount}×</div>
             </div>
           </div>
 
-          {/* Resurrection Panel if DEAD */}
+          {/* RPG Attributes (3d6 + Gear) */}
+          <div className="pt-2 border-t border-[#b59761]/35 space-y-1.5">
+            <div className="font-display text-[11px] font-bold text-[#523d23]">Atributos (3d6)</div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {ATTR_ORDER.map((attr) => {
+                const eff = getEffectiveAttr(v, attr);
+                const base = v.attributes?.[attr] ?? 10;
+                const bonus = eff - base;
+                const mod = getAttrMod(eff);
+                return (
+                  <div
+                    key={attr}
+                    className="px-1.5 py-1 bg-[#dfd0b0] border border-[#9c7d48]/50 text-center"
+                  >
+                    <div className="text-[9.5px] font-bold text-[#5c462b]">{ATTR_SHORT[attr]}</div>
+                    <div className="font-mono-num font-bold text-sm text-[#2b1f13] leading-tight">
+                      {eff}
+                      <span className="text-[10px] text-[#6e5226] ml-0.5">
+                        ({mod >= 0 ? `+${mod}` : mod})
+                      </span>
+                    </div>
+                    {bonus > 0 && (
+                      <div className="text-[9px] text-purple-900 font-semibold">+{bonus} equip.</div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Resurrection Panel if DEAD (paid by hero/party or debt!) */}
           {!v.alive && (
             <div className="p-2.5 bg-[#dfd0b0] border border-[#9c6a4a]/60 space-y-2">
               <div className="flex items-center gap-1.5 font-semibold text-[#7a2323]">
                 <Skull className="w-4 h-4" />
                 <span>Aguardando Ressurreição</span>
               </div>
+              <p className="text-[10.5px] text-[#5c4329]">
+                O custo sai do ouro do herói/bando; se faltar, vira <strong>dívida</strong> ao parque.
+              </p>
               {builtTemples.length === 0 ? (
                 <p className="text-[11px] text-[#5c4329]">
                   Construa um templo (Solaris, Sylvanis, Noctra ou Fênix) para ressuscitar heróis.
@@ -291,17 +432,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   {builtTemples.map((t) => {
                     const def = BUILDINGS[t.defId];
                     const cost = def.resurrectCost!;
-                    const ok = canAfford(gameState.resources, cost);
                     return (
                       <button
                         key={t.id}
-                        disabled={!ok}
                         onClick={() => onResurrect(v.id, t.id)}
-                        className={`w-full text-left px-2.5 py-1.5 border text-[11px] transition-colors ${
-                          ok
-                            ? 'bg-[#f7ebd1] border-[#8f6f3b] hover:bg-[#fff6e0] cursor-pointer'
-                            : 'bg-[#d8c8a8] border-[#9e8a69] opacity-65 cursor-not-allowed'
-                        }`}
+                        className="w-full text-left px-2.5 py-1.5 border text-[11px] transition-colors bg-[#f7ebd1] border-[#8f6f3b] hover:bg-[#fff6e0] cursor-pointer"
                       >
                         <div className="font-semibold flex justify-between">
                           <span>{def.shortName}</span>
@@ -322,15 +457,91 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </div>
           )}
 
-          {/* Equipment */}
+          {/* Equipment & Inventory */}
           <div className="pt-2 border-t border-[#b59761]/35 space-y-1">
-            <div className="font-display text-[11px] font-bold text-[#523d23]">Equipamento</div>
+            <div className="font-display text-[11px] font-bold text-[#523d23]">Equipamento & Inventário</div>
             <div className="flex justify-between"><span>Arma</span><span className="font-medium text-right">{v.weaponName} (Nv.{v.weaponLevel})</span></div>
             <div className="flex justify-between"><span>Armadura</span><span className="font-medium text-right">{v.armorName} (Nv.{v.armorLevel})</span></div>
             <div className="flex justify-between"><span>Montaria</span><span className="font-medium text-right">{v.mountName}</span></div>
-            <div className="flex justify-between"><span>Poções</span><span className="font-mono-num">{v.potions}</span></div>
-            <div className="flex justify-between"><span>Masmorras / Missões</span><span className="font-mono-num">{v.dungeonsCleared} / {v.questsCompleted}</span></div>
-            <div className="flex justify-between"><span>Monstros derrotados</span><span className="font-mono-num font-bold text-rose-900">{v.monstersDefeated || 0}</span></div>
+            <div className="flex justify-between">
+              <span>Vara de Pesca</span>
+              <span className={v.hasFishingRod ? 'text-sky-900 font-semibold' : 'text-[#806b4f]'}>
+                {v.hasFishingRod ? 'Sim' : 'Não'}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span>Comida / Poções</span>
+              <span className="font-mono-num">{v.rawMeat || 0} crua · {v.cookedMeals || 0} ass. · {v.potions} poç.</span>
+            </div>
+            {statGear.length > 0 && (
+              <div className="pt-1 space-y-0.5">
+                {statGear.map((g) => (
+                  <div key={g.id} className="text-[10.5px] text-purple-950 font-medium">
+                    ◆ {g.name} (+{g.bonus} {ATTR_SHORT[g.attribute]})
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="flex justify-between pt-1 border-t border-[#b59761]/25">
+              <span>Masmorras / Missões</span>
+              <span className="font-mono-num">{v.dungeonsCleared} / {v.questsCompleted}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Monstros / Caças</span>
+              <span className="font-mono-num font-bold text-rose-900">
+                {v.monstersDefeated || 0} / {v.animalsHunted || 0}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span>Duelos (V / D)</span>
+              <span className="font-mono-num">{v.duelsWon || 0} / {v.duelsLost || 0}</span>
+            </div>
+          </div>
+
+          {/* EXCLUSIVE d20 Dice Rolls log — shown ONLY when adventurer is selected! */}
+          <div className="pt-2 border-t border-[#b59761]/35 space-y-1.5">
+            <div className="font-display text-[11px] font-bold text-[#523d23] flex items-center gap-1">
+              <Dices className="w-3.5 h-3.5" />
+              <span>Rolagens d20 Recentes</span>
+            </div>
+            {diceRolls.length === 0 ? (
+              <div className="text-[10.5px] text-[#755c3c]">
+                Nenhuma rolagem d20 registrada ainda.
+              </div>
+            ) : (
+              <div className="space-y-1 max-h-40 overflow-y-auto pr-0.5">
+                {diceRolls.slice(0, 12).map((r) => (
+                  <div
+                    key={r.id}
+                    className={`px-2 py-1 border text-[10.5px] flex items-center justify-between gap-2 ${
+                      r.success
+                        ? 'bg-emerald-900/10 border-emerald-800/30 text-emerald-950'
+                        : 'bg-rose-900/10 border-rose-800/30 text-rose-950'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold truncate">
+                        {r.action}{r.isGroup ? ' (grupo)' : ''}
+                      </div>
+                      <div className="text-[9.5px] opacity-80 font-mono-num">
+                        {ATTR_SHORT[r.attribute]} · d20:{r.die}
+                        {r.modifier >= 0 ? `+${r.modifier}` : r.modifier}
+                        {r.bonus ? `+${r.bonus}` : ''} = {r.total} (CD {r.dc})
+                      </div>
+                    </div>
+                    <span className="font-bold shrink-0 text-[10px]">
+                      {r.critical === 'crit'
+                        ? 'CRÍT!'
+                        : r.critical === 'fumble'
+                        ? 'FALHA!'
+                        : r.success
+                        ? 'OK'
+                        : '✕'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Blessings & Curses */}
@@ -404,13 +615,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     const unlocksNextDef = unlocksNextId ? BUILDINGS[unlocksNextId] : null;
     const nextStatus = unlocksNextId ? getDungeonUnlockStatus(gameState, unlocksNextId) : null;
 
+    const dStats = def.category === 'dungeon' ? getDungeonEffectiveStats(b) : null;
+    const dCosts = def.category === 'dungeon' ? getDungeonUpgradeCosts(b) : null;
+
     return (
-      <aside className="pointer-events-auto parchment-panel fixed top-16 left-3 max-h-[75vh] w-[300px] md:w-[320px] z-30 flex flex-col overflow-hidden">
-        <div className="px-4 py-3 border-b border-[#b59761]/50 flex items-start justify-between gap-2 bg-[#e8d5ad]/70">
-          <div className="flex items-start gap-2.5 min-w-0">
-            <div className="border border-[#9e7d47] bg-[#d8c499] p-0.5 shrink-0">
-              <BuildingSpriteThumb defId={b.defId} size={46} />
-            </div>
+      <aside className="pointer-events-auto parchment-panel fixed top-16 left-3 max-h-[82vh] w-[316px] md:w-[336px] z-30 flex flex-col overflow-hidden">
+        <div className="px-4 py-3 border-b border-[#b59761]/50 bg-[#e8d5ad]/70 space-y-2">
+          <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
               {editing ? (
                 <form
@@ -464,20 +675,53 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </div>
               )}
               <div className="text-[11px] text-[#634c2e] mt-0.5">
-                {def.category === 'dungeon'
-                  ? `${def.floors} andares · Nv. ${def.recommendedMinLevel}-${def.recommendedMaxLevel}`
+                {dStats
+                  ? `${dStats.floors} andares · Chefe Nv.${dStats.bossLevel} · ${Math.round(dStats.duration)}s`
                   : def.deityName
                   ? def.deityName
                   : def.description}
               </div>
             </div>
+            <button
+              onClick={onClose}
+              className="p-1 hover:bg-black/10 text-[#4d3b23] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <button
-            onClick={onClose}
-            className="p-1 hover:bg-black/10 text-[#4d3b23] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-3">
+            <div className="border-2 border-[#8f6f3b] bg-[#d8c499] p-1 shrink-0 shadow-inner">
+              <BuildingSpriteThumb defId={b.defId} size={90} bannerColor={b.bannerColor} />
+            </div>
+            <div className="flex-1 space-y-1.5 text-[10.5px]">
+              <div className="font-semibold text-[#5c4528]">Cor do estandarte</div>
+              <div className="flex flex-wrap gap-1 items-center">
+                <button
+                  onClick={() => onSetBuildingBannerColor(b.id, undefined)}
+                  className={`px-1.5 py-0.5 border text-[9.5px] cursor-pointer ${
+                    !b.bannerColor ? 'bg-[#2b1f13] text-[#f4d36e] border-[#2b1f13]' : 'bg-[#f4e7cb] border-[#8f6f3b]'
+                  }`}
+                >
+                  Sem
+                </button>
+                {SWATCH_COLORS.map((col) => (
+                  <button
+                    key={col}
+                    onClick={() => onSetBuildingBannerColor(b.id, col)}
+                    className={`w-4.5 h-4.5 border cursor-pointer ${
+                      b.bannerColor === col ? 'border-[#2b1f13] ring-1 ring-amber-400 scale-110' : 'border-[#6e5a3d]'
+                    }`}
+                    style={{ backgroundColor: col }}
+                  />
+                ))}
+              </div>
+              {def.wildlifeBreedKind && (
+                <div className="text-emerald-950 font-semibold font-mono-num">
+                  Criados: {b.totalSpawnedWildlife || 0}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 text-xs">
@@ -591,18 +835,24 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </div>
               )}
 
-              {/* Performance metrics */}
-              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[#b59761]/35 text-center">
+              {/* Performance metrics + accumulated costs */}
+              <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-[#b59761]/35 text-center">
                 <div>
-                  <div className="text-[10px] text-[#6b5437]">Visitas</div>
+                  <div className="text-[9.5px] text-[#6b5437]">Visitas</div>
                   <div className="font-mono-num font-bold">{b.totalVisits}</div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-[#6b5437]">{def.woodYield ? 'Pago' : 'Receita'}</div>
-                  <div className="font-mono-num font-bold">{b.totalRevenue}o</div>
+                  <div className="text-[9.5px] text-[#6b5437]">Receita</div>
+                  <div className="font-mono-num font-bold text-emerald-900">{b.totalRevenue}o</div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-[#6b5437]">Dentro</div>
+                  <div className="text-[9.5px] text-[#6b5437]">Gastos</div>
+                  <div className="font-mono-num font-bold text-rose-900">
+                    {(b.totalUpkeepPaid || 0) + (b.totalWagesPaid || 0)}o
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[9.5px] text-[#6b5437]">Dentro</div>
                   <div className="font-mono-num font-bold">
                     {b.occupantIds.length}/{def.capacity}
                   </div>
@@ -611,14 +861,17 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </>
           )}
 
-          {/* Dungeon specifics */}
-          {def.category === 'dungeon' && (
-            <div className="p-2.5 bg-[#dfd0b0] border border-[#9c7d48]/50 space-y-1.5">
-              <div className="flex items-center gap-1.5 font-semibold text-[#3d2518]">
-                <Swords className="w-3.5 h-3.5" />
-                <span>Chefe: {def.bossName}</span>
+          {/* Dungeon specifics & customizable upgrades */}
+          {def.category === 'dungeon' && dStats && dCosts && (
+            <div className="p-2.5 bg-[#dfd0b0] border border-[#9c7d48]/50 space-y-2">
+              <div className="flex items-center justify-between font-semibold text-[#3d2518]">
+                <span className="flex items-center gap-1.5">
+                  <Swords className="w-3.5 h-3.5" />
+                  Chefe: {def.bossName} Nv.{dStats.bossLevel}
+                </span>
+                <span className="font-mono-num text-[10px]">{dStats.floors} and.</span>
               </div>
-              <div className="grid grid-cols-3 gap-2 text-center pt-1">
+              <div className="grid grid-cols-3 gap-2 text-center pt-0.5">
                 <div>
                   <div className="text-[10px] text-[#634c2e]">Vitórias</div>
                   <div className="font-mono-num font-bold text-emerald-900">{b.clears}</div>
@@ -632,8 +885,39 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   <div className="font-mono-num font-bold text-rose-900">{b.deaths}</div>
                 </div>
               </div>
-              <div className="text-[10.5px] text-[#5c462b] pt-1">
-                Espólio herói: {def.rewardGoldMin}–{def.rewardGoldMax}o · Parque ganha +{def.essenceDrop} Essência
+              <div className="text-[10.5px] text-[#5c462b]">
+                Tempo: <strong>{Math.round(dStats.duration)}s</strong> · Armadilha CD {dStats.trapDc} · Espólio {dStats.rewardMin}–{dStats.rewardMax}o · +{dStats.essenceDrop}e
+              </div>
+              <div className="pt-1.5 border-t border-[#9c7d48]/40 space-y-1">
+                <div className="text-[10.5px] font-bold text-[#4a3319]">Melhorias da Masmorra</div>
+                {(
+                  [
+                    { key: 'floor', label: `+1 Andar (${dStats.floors})`, cost: dCosts.floor },
+                    { key: 'boss', label: `Nível do Chefe (Nv.${dStats.bossLevel})`, cost: dCosts.boss },
+                    { key: 'treasure', label: `Tesouros (Nv.${dStats.treasureLevel})`, cost: dCosts.treasure },
+                    { key: 'trap', label: `Armadilhas (Nv.${dStats.trapLevel})`, cost: dCosts.trap },
+                  ] as const
+                ).map((up) => {
+                  const ok = canAfford(gameState.resources, up.cost);
+                  return (
+                    <button
+                      key={up.key}
+                      disabled={!ok}
+                      onClick={() => onUpgradeDungeon(b.id, up.key)}
+                      className={`w-full text-left px-2 py-1 border text-[10.5px] flex justify-between items-center ${
+                        ok
+                          ? 'bg-[#f7ebd1] border-[#8f6f3b] hover:bg-[#fff6e0] cursor-pointer'
+                          : 'bg-[#d8c8a8] border-[#9e8a69] opacity-65 cursor-not-allowed'
+                      }`}
+                    >
+                      <span className="font-semibold">{up.label}</span>
+                      <span className="font-mono-num">
+                        {up.cost.gold}o · {up.cost.materials}m
+                        {up.cost.essence ? ` · ${up.cost.essence}e` : ''}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
               {unlocksNextDef && nextStatus && (
                 <div className="pt-1.5 border-t border-[#9c7d48]/35 text-[10.5px]">
@@ -854,17 +1138,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     const investedGold = Math.round(m.investedGold || 0);
 
     return (
-      <aside className="pointer-events-auto parchment-panel fixed top-16 left-3 max-h-[78vh] w-[300px] md:w-[320px] z-30 flex flex-col overflow-hidden">
-        <div className="px-4 py-3 border-b border-[#b59761]/50 flex items-start justify-between gap-2 bg-[#e8d5ad]/70">
-          <div className="flex items-start gap-2.5 min-w-0">
-            <div className="border border-[#9e7d47] bg-[#d8c499] p-0.5 shrink-0">
-              <MonsterSpriteThumb
-                kind={m.kind}
-                weaponLevel={m.weaponLevel}
-                armorLevel={m.armorLevel}
-                size={46}
-              />
-            </div>
+      <aside className="pointer-events-auto parchment-panel fixed top-16 left-3 max-h-[82vh] w-[316px] md:w-[336px] z-30 flex flex-col overflow-hidden">
+        <div className="px-4 py-3 border-b border-[#b59761]/50 bg-[#e8d5ad]/70 space-y-2">
+          <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
               {editing ? (
                 <form
@@ -919,13 +1195,47 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 {m.isCalamity ? `Titã Solitário · Poder ${power}` : `Bando ×${m.packSize} · Poder ${power}`}
               </div>
             </div>
+            <button
+              onClick={onClose}
+              className="p-1 hover:bg-black/10 text-[#4d3b23] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <button
-            onClick={onClose}
-            className="p-1 hover:bg-black/10 text-[#4d3b23] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-3">
+            <div className="border-2 border-[#8f6f3b] bg-[#d8c499] p-1 shrink-0 shadow-inner">
+              <MonsterSpriteThumb
+                kind={m.kind}
+                weaponLevel={m.weaponLevel}
+                armorLevel={m.armorLevel}
+                size={92}
+                tintColor={m.customTint}
+              />
+            </div>
+            <div className="flex-1 space-y-1.5 text-[10.5px]">
+              <div className="font-semibold text-[#5c4528]">Aura / marca visual</div>
+              <div className="flex flex-wrap gap-1 items-center">
+                <button
+                  onClick={() => onSetMonsterTint(m.id, undefined)}
+                  className={`px-1.5 py-0.5 border text-[9.5px] cursor-pointer ${
+                    !m.customTint ? 'bg-[#2b1f13] text-[#f4d36e] border-[#2b1f13]' : 'bg-[#f4e7cb] border-[#8f6f3b]'
+                  }`}
+                >
+                  Padrão
+                </button>
+                {SWATCH_COLORS.map((col) => (
+                  <button
+                    key={col}
+                    onClick={() => onSetMonsterTint(m.id, col)}
+                    className={`w-4.5 h-4.5 border cursor-pointer ${
+                      m.customTint === col ? 'border-[#2b1f13] ring-1 ring-amber-400 scale-110' : 'border-[#6e5a3d]'
+                    }`}
+                    style={{ backgroundColor: col }}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 text-xs">
@@ -1055,7 +1365,5 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     );
   }
 
-  // Silence unused Shield icon warning if needed
-  void Shield;
   return null;
 };

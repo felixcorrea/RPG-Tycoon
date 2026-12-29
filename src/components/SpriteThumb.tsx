@@ -6,12 +6,14 @@ interface BuildingThumbProps {
   defId: string;
   size?: number;
   className?: string;
+  bannerColor?: string;
 }
 
 export const BuildingSpriteThumb: React.FC<BuildingThumbProps> = ({
   defId,
   size = 44,
   className = '',
+  bannerColor,
 }) => {
   const ref = useRef<HTMLCanvasElement | null>(null);
 
@@ -25,13 +27,22 @@ export const BuildingSpriteThumb: React.FC<BuildingThumbProps> = ({
     canvas.height = size;
     ctx.clearRect(0, 0, size, size);
     ctx.imageSmoothingEnabled = false;
-    const scale = Math.min((size - 4) / sp.w, (size - 4) / sp.h);
+    const scale = Math.min((size - 6) / sp.w, (size - 6) / sp.h);
     const dw = Math.round(sp.w * scale);
     const dh = Math.round(sp.h * scale);
     const dx = Math.round((size - dw) / 2);
-    const dy = Math.round(size - dh - 2);
+    const dy = Math.round(size - dh - 3);
     ctx.drawImage(sp.canvas, dx, dy, dw, dh);
-  }, [defId, size]);
+    if (bannerColor) {
+      ctx.fillStyle = '#1b140d';
+      ctx.fillRect(6, 6, 3, Math.round(size * 0.26));
+      ctx.fillStyle = bannerColor;
+      ctx.fillRect(9, 6, Math.round(size * 0.18), Math.round(size * 0.11));
+      ctx.strokeStyle = '#f4d36e';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(9, 6, Math.round(size * 0.18), Math.round(size * 0.11));
+    }
+  }, [defId, size, bannerColor]);
 
   return (
     <canvas
@@ -98,6 +109,7 @@ interface MonsterThumbProps {
   armorLevel?: number;
   size?: number;
   className?: string;
+  tintColor?: string;
 }
 
 export const MonsterSpriteThumb: React.FC<MonsterThumbProps> = ({
@@ -106,6 +118,7 @@ export const MonsterSpriteThumb: React.FC<MonsterThumbProps> = ({
   armorLevel = 1,
   size = 44,
   className = '',
+  tintColor,
 }) => {
   const ref = useRef<HTMLCanvasElement | null>(null);
 
@@ -118,6 +131,15 @@ export const MonsterSpriteThumb: React.FC<MonsterThumbProps> = ({
     canvas.width = size;
     canvas.height = size;
     ctx.clearRect(0, 0, size, size);
+    if (tintColor) {
+      ctx.save();
+      ctx.globalAlpha = 0.22;
+      ctx.fillStyle = tintColor;
+      ctx.beginPath();
+      ctx.arc(size / 2, size / 2 + 4, size * 0.42, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
     ctx.imageSmoothingEnabled = false;
     const scale = Math.max(1, Math.min((size - 4) / sp.w, (size - 4) / sp.h));
     const dw = Math.round(sp.w * scale);
@@ -125,7 +147,7 @@ export const MonsterSpriteThumb: React.FC<MonsterThumbProps> = ({
     const dx = Math.round((size - dw) / 2);
     const dy = Math.round(size - dh - 2);
     ctx.drawImage(sp.canvas, dx, dy, dw, dh);
-  }, [kind, weaponLevel, armorLevel, size]);
+  }, [kind, weaponLevel, armorLevel, size, tintColor]);
 
   return (
     <canvas

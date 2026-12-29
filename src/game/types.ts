@@ -1,3 +1,81 @@
+export type AttributeKey =
+  | 'forca'
+  | 'constituicao'
+  | 'destreza'
+  | 'inteligencia'
+  | 'carisma'
+  | 'sabedoria';
+
+export interface Attributes {
+  forca: number;
+  constituicao: number;
+  destreza: number;
+  inteligencia: number;
+  carisma: number;
+  sabedoria: number;
+}
+
+export interface DiceRollEntry {
+  id: string;
+  day: number;
+  action: string;
+  attribute: AttributeKey;
+  die: number;
+  modifier: number;
+  bonus: number;
+  total: number;
+  dc: number;
+  success: boolean;
+  isGroup?: boolean;
+  critical?: 'crit' | 'fumble';
+}
+
+export interface StatGearItem {
+  id: string;
+  name: string;
+  attribute: AttributeKey;
+  bonus: number;
+}
+
+export type WildAnimalKind = 'coelho' | 'alce' | 'peixe';
+
+export interface WildAnimal {
+  id: string;
+  kind: WildAnimalKind;
+  name: string;
+  x: number;
+  y: number;
+  homeX: number;
+  homeY: number;
+  hp: number;
+  maxHp: number;
+  ageSeconds: number;
+  renown: number; // grows with time alive!
+  tier: number; // 1..4 based on renown
+  hiddenTimer: number; // >0 when hiding from hunters
+  fleeCooldown: number;
+  patrolTimer: number;
+  facing: number;
+  isAquatic: boolean;
+  sourceBuildingId?: string;
+}
+
+export interface ParkRules {
+  allowDuels: boolean;
+  allowDuelBets: boolean;
+  duelTaxGold: number;
+}
+
+export interface HuntStats {
+  attempts: number;
+  successes: number;
+  failuresNoPrey: number;
+  failuresRoll: number;
+  fishCaught: number;
+  duelsHeld: number;
+  duelTaxCollected: number;
+}
+
 export type Difficulty = 'easy' | 'normal' | 'hard';
 
 export type GameMode = 'TITLE' | 'PLAYING';
@@ -125,12 +203,13 @@ export interface BuildingDef {
   prestigeReward?: number;
   unlockReq?: DungeonUnlockReq;
   // Shop/Training specifics
-  shopKind?: 'potion' | 'weapon' | 'armor' | 'mount';
+  shopKind?: 'potion' | 'weapon' | 'armor' | 'mount' | 'relics';
   gearTier?: number;
-  trainingKind?: 'combat' | 'arcane' | 'ranged' | 'alchemy';
+  trainingKind?: 'combat' | 'arcane' | 'ranged' | 'alchemy' | 'attribute';
+  trainingAttribute?: AttributeKey;
   preferredClasses?: AdventurerClass[];
   decorPrestige?: number;
-  // Wood gathering, mines, arcane channelers & boats
+  // Wood gathering, mines, arcane channelers, wildlife breeders & boats
   woodYield?: number;
   defaultWoodWage?: number;
   woodDanger?: number;
@@ -139,6 +218,9 @@ export interface BuildingDef {
   passiveMaterials?: number;
   passiveEssence?: number;
   isBoatDock?: boolean;
+  servesMeal?: boolean;
+  sellsFishingRod?: boolean;
+  wildlifeBreedKind?: 'land' | 'fish';
   accentColor: string;
 }
 
@@ -179,18 +261,27 @@ export interface BuildingInstance {
   occupantIds: string[];
   totalVisits: number;
   totalRevenue: number;
-  // Dungeon stats
+  totalUpkeepPaid?: number;
+  totalWagesPaid?: number;
+  // Dungeon stats & customizable upgrades
   clears: number;
   failures: number;
   deaths: number;
+  extraFloors?: number;
+  bossLevelBonus?: number;
+  treasureLevel?: number;
+  trapLevel?: number;
+  // Customization
+  bannerColor?: string;
   // Wood gathering settings (for bosque / floresta)
   woodWage?: number;
   woodGathered?: number;
-  // Resource production (mines / arcane channeler)
+  // Resource production (mines / arcane channeler / wildlife breeders)
   prodTimer?: number;
   totalProducedGold?: number;
   totalProducedMaterials?: number;
   totalProducedEssence?: number;
+  totalSpawnedWildlife?: number;
   // Closed by monster event alert
   closedByEvent?: boolean;
   // Visual state
@@ -246,6 +337,7 @@ export interface MonsterUnit {
   stolenEssence?: number;
   buildingsClosedCount?: number;
   investedGold?: number;
+  customTint?: string;
 }
 
 export interface MonsterSpawnConfig {
@@ -309,6 +401,16 @@ export interface Visitor {
   mountLevel: number;
   mountName: string;
   potions: number;
+  // RPG Attributes (3d6) & Dice Rolls (shown only when selected)
+  attributes: Attributes;
+  diceRolls: DiceRollEntry[];
+  statGear: StatGearItem[];
+  // Inventory & Survival
+  hasFishingRod: boolean;
+  rawMeat: number;
+  cookedMeals: number;
+  debtGold: number;
+  customTitle?: string;
   // Buffs & debuffs
   blessings: Blessing[];
   curses: Curse[];
@@ -323,6 +425,10 @@ export interface Visitor {
   dungeonsCleared: number;
   questsCompleted: number;
   monstersDefeated?: number;
+  animalsHunted?: number;
+  duelsWon?: number;
+  duelsLost?: number;
+  renown?: number;
   totalSpent: number;
   // Party
   partyId: string | null;
@@ -336,12 +442,16 @@ export interface Visitor {
   facing: number; // -1 left, 1 right
   inBoat?: boolean;
   boatTimer?: number;
+  boatReturning?: boolean;
   huntingMonsterId?: string | null;
+  huntingAnimalId?: string | null;
+  duelOpponentId?: string | null;
   // AI state
   state: VisitorState;
   targetBuildingId: string | null;
   activityTimer: number;
   activityLabel: string;
+  desireLabel?: string;
   waitTimer: number;
   questTimer: number;
   raidGroupIds: string[];
@@ -430,6 +540,7 @@ export interface GameState {
   sectors: ExpansionSector[];
   buildings: BuildingInstance[];
   monsters: MonsterUnit[];
+  animals: WildAnimal[];
   visitors: Visitor[];
   parties: Party[];
   floatingTexts: FloatingText[];
@@ -445,6 +556,9 @@ export interface GameState {
   nextEventTimer: number;
   activeEventLabel: string | null;
   eventQueue?: MonsterKind[];
+  eventQueuePaused?: boolean;
+  parkRules: ParkRules;
+  huntStats: HuntStats;
   dailyUpkeepPaidDay: number;
   gatePos: { x: number; y: number };
   graveyardPos: { x: number; y: number };
@@ -476,11 +590,15 @@ export interface UISnapshot {
   unlockedDungeons: string[];
   buildings: BuildingInstance[];
   monsters: MonsterUnit[];
+  animals: WildAnimal[];
   visitors: Visitor[];
   parties: Party[];
   sectors: ExpansionSector[];
   logs: LogEntry[];
   activeEventLabel: string | null;
+  eventQueuePaused: boolean;
+  parkRules: ParkRules;
+  huntStats: HuntStats;
   dailyUpkeep: number;
   materialGainPerDay: number;
 }

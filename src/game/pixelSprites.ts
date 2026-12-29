@@ -1453,6 +1453,117 @@ export function getBuildingSprite(defId: string): PixelSprite {
       break;
     }
 
+    case 'estalagem': {
+      const p = new PixelPainter(44, 42);
+      const cx = 22;
+      const cy = 32;
+      p.isoBox(cx, cy + 1, 14, 7, 13, '#d9c6a3', '#c4aa82', '#998260', '#5e4228');
+      p.isoGable(cx, cy - 12, 15, 7.5, 11, '#9e4733', '#732f20', '#c45b40', '#542016', '#e0a94a');
+      // Timber framing & warm upstairs windows
+      p.rect(cx - 10, cy - 9, 2, 10, '#5e4228');
+      p.rect(cx + 8, cy - 9, 2, 10, '#5e4228');
+      p.rect(cx - 3, cy - 5, 6, 7, '#4d321b');
+      p.rect(cx - 2, cy - 4, 4, 5, '#ffd06b'); // warm lit inn doorway
+      p.rect(cx - 9, cy - 6, 4, 3, '#ffe082');
+      p.rect(cx + 5, cy - 6, 4, 3, '#ffe082');
+      // Hanging lantern sign
+      p.line(cx - 12, cy - 5, cx - 15, cy - 5, '#3b2817');
+      p.rect(cx - 16, cy - 4, 3, 4, '#ffce54');
+      p.outline();
+      sp = p.toSprite(cx, cy);
+      break;
+    }
+
+    case 'loja_reliquias': {
+      const p = new PixelPainter(40, 38);
+      const cx = 20;
+      const cy = 28;
+      p.isoBox(cx, cy + 1, 13, 6.5, 10, '#d8c9ab', '#bfae8c', '#8c7d61', '#3f6e7c');
+      p.isoGable(cx, cy - 9, 14, 7, 10, '#297a8c', '#1c5766', '#3ea1b5', '#133d47', '#f0cf65');
+      // Glowing cyan relic crystal & fishing rod outside
+      p.rect(cx - 3, cy - 5, 6, 6, '#1f4552');
+      p.px(cx, cy - 3, '#7af0ff');
+      p.px(cx - 1, cy - 2, '#d4fbff');
+      p.line(cx + 9, cy + 2, cx + 13, cy - 12, '#7d4d25'); // fishing rod
+      p.line(cx + 13, cy - 12, cx + 13, cy - 4, '#dce8ed'); // line
+      p.px(cx + 13, cy - 3, '#ff6e54'); // bobber
+      p.outline();
+      sp = p.toSprite(cx, cy);
+      break;
+    }
+
+    case 'criadouro_caca': {
+      const p = new PixelPainter(42, 36);
+      const cx = 21;
+      const cy = 26;
+      // Fenced grassy pen
+      p.isoBox(cx, cy + 1, 14, 7, 2, '#5c9142', '#477333', '#365726');
+      // Wooden barn shed
+      p.isoBox(cx - 3, cy - 2, 8, 4, 9, '#9e683a', '#7d4f28', '#5e391b');
+      p.isoGable(cx - 3, cy - 11, 9, 4.5, 7, '#6e4926', '#4d3218', '#8a5d32', '#382410', '#d4b47c');
+      // Fence posts
+      p.rect(cx + 6, cy - 3, 2, 5, '#6e4a28');
+      p.rect(cx + 11, cy - 1, 2, 5, '#6e4a28');
+      p.line(cx + 6, cy - 1, cx + 12, cy + 1, '#946539');
+      // Tiny white rabbit inside
+      p.rect(cx + 3, cy - 1, 3, 2, '#f5efe6');
+      p.px(cx + 4, cy - 2, '#f5efe6');
+      p.outline();
+      sp = p.toSprite(cx, cy);
+      break;
+    }
+
+    case 'viveiro_peixes': {
+      const p = new PixelPainter(42, 34);
+      const cx = 21;
+      const cy = 24;
+      // Stone rimmed hatchery pool
+      p.isoBox(cx, cy + 1, 14, 7, 3, '#7e8782', '#616964', '#474d49');
+      p.ellipse(cx, cy - 1, 11, 5.2, '#2d8da6');
+      p.ellipse(cx - 1, cy - 1, 8, 3.6, '#4cb8cc');
+      // Tiny shimmering fish
+      p.rect(cx - 4, cy - 2, 3, 1, '#ff9f43');
+      p.rect(cx + 2, cy, 3, 1, '#ffd066');
+      // Small wooden dock hut
+      p.isoBox(cx - 7, cy - 4, 5, 2.5, 6, '#a37142', '#7d532d', '#5c3b1e');
+      p.isoGable(cx - 7, cy - 10, 6, 3, 5, '#2b6f85', '#1d4d5e', '#3c8fa8', '#143642', '#d4b47c');
+      p.outline();
+      sp = p.toSprite(cx, cy);
+      break;
+    }
+
+    case 'treino_forca':
+    case 'treino_constituicao':
+    case 'treino_destreza':
+    case 'treino_inteligencia':
+    case 'treino_carisma':
+    case 'treino_sabedoria': {
+      const cfg: Record<string, { roof: string; dark: string; lit: string; accent: string }> = {
+        treino_forca: { roof: '#b53f32', dark: '#7d261d', lit: '#d95b4c', accent: '#ff9c6e' },
+        treino_constituicao: { roof: '#9c6633', dark: '#6b431f', lit: '#c48349', accent: '#f2c179' },
+        treino_destreza: { roof: '#3e8747', dark: '#295c2f', lit: '#59b063', accent: '#a8f0a3' },
+        treino_inteligencia: { roof: '#2e62a8', dark: '#1e4273', lit: '#4a85d4', accent: '#8cc9ff' },
+        treino_carisma: { roof: '#b87a28', dark: '#805218', lit: '#e09d42', accent: '#ffe082' },
+        treino_sabedoria: { roof: '#5e4c94', dark: '#3e3166', lit: '#8069bf', accent: '#cbb8ff' },
+      };
+      const c = cfg[defId];
+      const p = new PixelPainter(38, 38);
+      const cx = 19;
+      const cy = 28;
+      p.isoBox(cx, cy + 1, 12, 6, 9, '#d6ccb5', '#b5aa93', '#8c826e', c.dark);
+      p.isoGable(cx, cy - 8, 13, 6.5, 9, c.roof, c.dark, c.lit, c.dark, c.accent);
+      // Attribute emblem banner
+      p.rect(cx - 3, cy - 6, 6, 7, '#261a10');
+      p.rect(cx - 2, cy - 5, 4, 5, c.accent);
+      p.px(cx, cy - 3, '#fffdf2');
+      // Small banner pole
+      p.line(cx + 9, cy - 1, cx + 9, cy - 16, '#5e4228');
+      p.rect(cx + 10, cy - 16, 4, 4, c.lit);
+      p.outline();
+      sp = p.toSprite(cx, cy);
+      break;
+    }
+
     default: {
       const p = new PixelPainter(24, 24);
       p.isoBox(12, 16, 8, 4, 8, '#c4b89c', '#9c8f76', '#736854');
@@ -1670,6 +1781,71 @@ export function getBoatSprite(): PixelSprite {
   p.outline('#1d140c');
   boatSpriteCache = p.toSprite(cx, cy);
   return boatSpriteCache;
+}
+
+// =========================================================================
+// WILDLIFE SPRITES (Coelho, Alce, Peixe — grow with renown!)
+// =========================================================================
+const animalCache = new Map<string, PixelSprite>();
+
+export function getAnimalSprite(kind: 'coelho' | 'alce' | 'peixe', tier = 1): PixelSprite {
+  const clampedTier = Math.max(1, Math.min(4, tier));
+  const key = `${kind}_${clampedTier}`;
+  const cached = animalCache.get(key);
+  if (cached) return cached;
+
+  let sp: PixelSprite;
+  if (kind === 'coelho') {
+    const p = new PixelPainter(14, 14);
+    const cx = 7;
+    const cy = 11;
+    const body = clampedTier >= 4 ? '#ffe9b0' : clampedTier >= 3 ? '#dce8f5' : '#f2ede4';
+    p.ellipse(cx, cy - 2, 3, 2.2, body);
+    p.rect(cx + 1, cy - 5, 2, 2, body);
+    // Long ears
+    p.line(cx + 1, cy - 6, cx + 1, cy - 9, body);
+    p.line(cx + 3, cy - 6, cx + 3, cy - 9, body);
+    p.px(cx + 2, cy - 4, '#24180d'); // eye
+    p.px(cx - 3, cy - 2, '#ffffff'); // tail puff
+    p.outline('#261d14');
+    sp = p.toSprite(cx, cy);
+  } else if (kind === 'alce') {
+    const p = new PixelPainter(22, 22);
+    const cx = 11;
+    const cy = 18;
+    const coat = clampedTier >= 4 ? '#c9933a' : clampedTier >= 3 ? '#d9d4c7' : '#7d522f';
+    const dark = clampedTier >= 4 ? '#8a6020' : clampedTier >= 3 ? '#9c9689' : '#4f321b';
+    // Legs
+    p.rect(cx - 4, cy - 4, 2, 5, dark);
+    p.rect(cx + 2, cy - 4, 2, 5, dark);
+    // Body & neck
+    p.ellipse(cx, cy - 7, 6, 3.5, coat);
+    p.rect(cx + 3, cy - 11, 3, 5, coat);
+    p.rect(cx + 4, cy - 12, 4, 2, coat);
+    // Antlers (bigger with renown!)
+    p.line(cx + 4, cy - 12, cx + 1, cy - 17, '#e6d8be');
+    p.line(cx + 5, cy - 12, cx + 8, cy - 17, '#e6d8be');
+    if (clampedTier >= 2) {
+      p.line(cx + 2, cy - 15, cx - 1, cy - 16, '#f2e8d5');
+      p.line(cx + 7, cy - 15, cx + 9, cy - 16, '#f2e8d5');
+    }
+    p.px(cx + 6, cy - 11, '#1a120a');
+    p.outline('#1e140c');
+    sp = p.toSprite(cx, cy);
+  } else {
+    const p = new PixelPainter(14, 12);
+    const cx = 7;
+    const cy = 8;
+    const scaleCol = clampedTier >= 4 ? '#ffcf4d' : clampedTier >= 3 ? '#6fe3ff' : '#ff8c42';
+    p.ellipse(cx, cy - 2, 4, 2.2, scaleCol);
+    p.poly([[cx - 4, cy - 2], [cx - 6, cy - 4], [cx - 6, cy]], scaleCol);
+    p.px(cx + 2, cy - 3, '#10212b');
+    p.outline('#102633');
+    sp = p.toSprite(cx, cy);
+  }
+
+  animalCache.set(key, sp);
+  return sp;
 }
 
 // =========================================================================

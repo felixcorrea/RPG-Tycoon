@@ -33,7 +33,7 @@ interface TopBarProps {
   onToggleAudioPanel: () => void;
   onTogglePause: () => void;
   onSetSpeed: (s: 1 | 2 | 3) => void;
-  onToggleLedger: (tab?: 'favorites' | 'progress' | 'parties' | 'fallen' | 'logs') => void;
+  onToggleLedger: (tab?: 'manage' | 'favorites' | 'progress' | 'parties' | 'fallen' | 'logs') => void;
   onRenamePark: (name: string) => void;
   onOpenMenu: () => void;
 }
@@ -226,7 +226,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
 
         <button
-          onClick={() => onToggleLedger()}
+          onClick={() => onToggleLedger('manage')}
           className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             ledgerOpen
               ? 'bg-amber-800 border-amber-400 text-white'
@@ -234,7 +234,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           }`}
         >
           <BookOpen className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">Registro</span>
+          <span className="hidden sm:inline">Gerenciar</span>
         </button>
 
         <button

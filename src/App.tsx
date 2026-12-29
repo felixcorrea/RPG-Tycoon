@@ -8,6 +8,7 @@ import { TitleScreen } from './components/TitleScreen';
 import { TopBar } from './components/TopBar';
 import { GRID_SIZE } from './game/catalog';
 import {
+  addEventQueueItem,
   createInitialGameState,
   DEFAULT_MONSTER_SPAWN_CONFIG,
   demolishAt,
@@ -15,11 +16,13 @@ import {
   hasSavedGame,
   loadSavedGame,
   makeSnapshot,
+  moveEventQueueItem,
   placeBuilding,
   placeMonster,
   placePath,
   placeSand,
   placeWater,
+  removeEventQueueItem,
   removeMonster,
   renameBuilding,
   renameMonster,
@@ -27,10 +30,17 @@ import {
   renameVisitor,
   resurrectVisitor,
   saveGame,
+  setBuildingBannerColor,
+  setMonsterTint,
+  setVisitorCloakColor,
+  setVisitorTitle,
   setWoodWage,
   stepSimulation,
+  toggleEventQueuePause,
   toggleVisitorFavorite,
   triggerMonsterEvent,
+  updateParkRules,
+  upgradeDungeon,
   upgradeMonsterGear,
   upgradeMonsterLevel,
   upgradeMonsterPack,
@@ -50,6 +60,7 @@ import {
   GameState,
   MonsterKind,
   MonsterSpawnConfig,
+  ParkRules,
   SelectedEntity,
   ToolMode,
   UISnapshot,
@@ -82,7 +93,7 @@ export default function App() {
   const [selectedEntity, setSelectedEntity] = useState<SelectedEntity>(null);
 
   const [ledgerOpen, setLedgerOpen] = useState(false);
-  const [ledgerTab, setLedgerTab] = useState<LedgerTab>('progress');
+  const [ledgerTab, setLedgerTab] = useState<LedgerTab>('manage');
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -683,10 +694,84 @@ export default function App() {
 
   const handleTriggerEvent = () => {
     if (triggerMonsterEvent(stateRef.current)) {
-      showToast('Evento de monstros iniciado! Heróis próximos estão reagindo.');
+      showToast('Evento de monstros iniciado! Heróis compatíveis estão reagindo.');
       syncSnapshot();
       saveGame(stateRef.current);
     }
+  };
+
+  const handleToggleEventQueuePause = () => {
+    const paused = toggleEventQueuePause(stateRef.current);
+    showToast(paused ? 'Fila de ameaças pausada.' : 'Fila de ameaças retomada.');
+    syncSnapshot();
+    saveGame(stateRef.current);
+  };
+
+  const handleMoveEventQueueItem = (index: number, delta: -1 | 1) => {
+    if (moveEventQueueItem(stateRef.current, index, delta)) {
+      syncSnapshot();
+      saveGame(stateRef.current);
+    }
+  };
+
+  const handleRemoveEventQueueItem = (index: number) => {
+    if (removeEventQueueItem(stateRef.current, index)) {
+      syncSnapshot();
+      saveGame(stateRef.current);
+    }
+  };
+
+  const handleAddEventQueueItem = (kind: MonsterKind) => {
+    if (addEventQueueItem(stateRef.current, kind)) {
+      showToast('Monstro adicionado à fila de ameaças.');
+      syncSnapshot();
+      saveGame(stateRef.current);
+    }
+  };
+
+  const handleUpdateParkRules = (patch: Partial<ParkRules>) => {
+    updateParkRules(stateRef.current, patch);
+    syncSnapshot();
+    saveGame(stateRef.current);
+  };
+
+  const handleSetVisitorCloakColor = (visitorId: string, color: string) => {
+    if (setVisitorCloakColor(stateRef.current, visitorId, color)) {
+      syncSnapshot();
+      saveGame(stateRef.current);
+    }
+  };
+
+  const handleSetVisitorTitle = (visitorId: string, title: string) => {
+    if (setVisitorTitle(stateRef.current, visitorId, title)) {
+      showToast('Título atualizado.');
+      syncSnapshot();
+      saveGame(stateRef.current);
+    }
+  };
+
+  const handleSetBuildingBannerColor = (buildingId: string, color?: string) => {
+    if (setBuildingBannerColor(stateRef.current, buildingId, color)) {
+      syncSnapshot();
+      saveGame(stateRef.current);
+    }
+  };
+
+  const handleSetMonsterTint = (monsterId: string, color?: string) => {
+    if (setMonsterTint(stateRef.current, monsterId, color)) {
+      syncSnapshot();
+      saveGame(stateRef.current);
+    }
+  };
+
+  const handleUpgradeDungeon = (
+    buildingId: string,
+    kind: 'floor' | 'boss' | 'treasure' | 'trap'
+  ) => {
+    const res = upgradeDungeon(stateRef.current, buildingId, kind);
+    showToast(res.message);
+    syncSnapshot();
+    if (res.ok) saveGame(stateRef.current);
   };
 
   const cursorClass =
@@ -753,7 +838,7 @@ export default function App() {
           {/* Camera zoom, rotation & recenter buttons */}
           <div
             className={`pointer-events-auto fixed top-16 flex flex-col gap-1 z-20 transition-all ${
-              ledgerOpen ? 'right-[360px] md:right-[420px]' : 'right-3'
+              ledgerOpen ? 'right-[372px] md:right-[456px]' : 'right-3'
             }`}
           >
             <button
@@ -819,6 +904,11 @@ export default function App() {
             onUpgradeMonsterLevel={handleUpgradeMonsterLevel}
             onUpgradeMonsterPack={handleUpgradeMonsterPack}
             onUpgradeMonsterGear={handleUpgradeMonsterGear}
+            onSetVisitorCloakColor={handleSetVisitorCloakColor}
+            onSetVisitorTitle={handleSetVisitorTitle}
+            onSetBuildingBannerColor={handleSetBuildingBannerColor}
+            onSetMonsterTint={handleSetMonsterTint}
+            onUpgradeDungeon={handleUpgradeDungeon}
           />
 
           <LedgerDrawer
@@ -833,6 +923,11 @@ export default function App() {
             onToggleAutoResurrect={handleToggleAutoResurrect}
             onToggleFavorite={handleToggleFavorite}
             onTriggerEvent={handleTriggerEvent}
+            onToggleEventQueuePause={handleToggleEventQueuePause}
+            onMoveEventQueueItem={handleMoveEventQueueItem}
+            onRemoveEventQueueItem={handleRemoveEventQueueItem}
+            onAddEventQueueItem={handleAddEventQueueItem}
+            onUpdateParkRules={handleUpdateParkRules}
           />
 
           <BottomDock

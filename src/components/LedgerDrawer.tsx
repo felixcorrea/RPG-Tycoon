@@ -1,20 +1,31 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
+  BarChart3,
   CheckCircle2,
   Lock,
+  Pause,
+  Play,
+  Plus,
   ScrollText,
   Skull,
   Star,
   Swords,
+  Trash2,
   Users,
   X,
 } from 'lucide-react';
-import { BUILDINGS, DUNGEON_ORDER, MONSTER_DEFS } from '../game/catalog';
-import { canAfford, getDungeonUnlockStatus, getEventMonsterQueue } from '../game/engine';
-import { GameState, SelectedEntity } from '../game/types';
+import { BUILDINGS, DUNGEON_ORDER, EVENT_MONSTER_POOL, MONSTER_DEFS } from '../game/catalog';
+import {
+  getBuildingDisplayName,
+  getDungeonUnlockStatus,
+  getEventMonsterQueue,
+} from '../game/engine';
+import { GameState, MonsterKind, ParkRules, SelectedEntity } from '../game/types';
 import { BuildingSpriteThumb, HeroSpriteThumb, MonsterSpriteThumb } from './SpriteThumb';
 
-export type LedgerTab = 'favorites' | 'progress' | 'parties' | 'fallen' | 'logs';
+export type LedgerTab = 'manage' | 'favorites' | 'progress' | 'parties' | 'fallen' | 'logs';
 
 interface LedgerDrawerProps {
   open: boolean;
@@ -28,6 +39,11 @@ interface LedgerDrawerProps {
   onToggleAutoResurrect: () => void;
   onToggleFavorite: (visitorId: string) => void;
   onTriggerEvent: () => void;
+  onToggleEventQueuePause: () => void;
+  onMoveEventQueueItem: (index: number, delta: -1 | 1) => void;
+  onRemoveEventQueueItem: (index: number) => void;
+  onAddEventQueueItem: (kind: MonsterKind) => void;
+  onUpdateParkRules: (patch: Partial<ParkRules>) => void;
 }
 
 export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
@@ -42,7 +58,13 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
   onToggleAutoResurrect,
   onToggleFavorite,
   onTriggerEvent,
+  onToggleEventQueuePause,
+  onMoveEventQueueItem,
+  onRemoveEventQueueItem,
+  onAddEventQueueItem,
+  onUpdateParkRules,
 }) => {
+  const [addKind, setAddKind] = useState<MonsterKind>(() => EVENT_MONSTER_POOL[0]?.kind ?? 'goblin');
   if (!open) return null;
 
   const favorites = gameState.visitors.filter((v) => v.isFavorite);
@@ -56,11 +78,12 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
   );
 
   return (
-    <aside className="pointer-events-auto wood-panel fixed top-16 right-3 bottom-24 w-[345px] md:w-[405px] z-30 flex flex-col overflow-hidden">
+    <aside className="pointer-events-auto wood-panel fixed top-16 right-3 bottom-24 w-[356px] md:w-[440px] z-30 flex flex-col overflow-hidden">
       <div className="flex items-center justify-between gap-1 px-2.5 py-2 border-b border-amber-500/20">
         <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar">
           {(
             [
+              { id: 'manage', label: 'Gerenciar', icon: BarChart3 },
               { id: 'favorites', label: `Fav. (${favorites.length})`, icon: Star },
               { id: 'progress', label: 'Masmorras', icon: Swords },
               { id: 'parties', label: 'Bandos', icon: Users },
@@ -95,6 +118,192 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
       </div>
 
       <div className="flex-1 overflow-y-auto p-3 space-y-2.5 text-xs">
+        {/* === GERENCIAR (Finanças, Caça & Regras do Parque) === */}
+        {tab === 'manage' && (() => {
+          const rules = gameState.parkRules || { allowDuels: true, allowDuelBets: true, duelTaxGold: 8 };
+          const hunt = gameState.huntStats || {
+            attempts: 0,
+            successes: 0,
+            failuresNoPrey: 0,
+            failuresRoll: 0,
+            fishCaught: 0,
+            duelsHeld: 0,
+            duelTaxCollected: 0,
+          };
+          const rows = gameState.buildings
+            .filter((b) => {
+              const def = BUILDINGS[b.defId];
+              return def && !def.isSpecial && def.category !== 'decor';
+            })
+            .map((b) => {
+              const def = BUILDINGS[b.defId];
+              const rev = Math.round(b.totalRevenue || 0);
+              const upkeep = Math.round(b.totalUpkeepPaid || 0);
+              const wages = Math.round(b.totalWagesPaid || 0);
+              const exp = upkeep + wages;
+              return { b, def, rev, upkeep, wages, exp, net: rev - exp };
+            });
+
+          const totalRev = rows.reduce((s, r) => s + r.rev, 0);
+          const totalExp = rows.reduce((s, r) => s + r.exp, 0);
+          const totalDebt = gameState.visitors.reduce((s, v) => s + (v.debtGold || 0), 0);
+          const topEarner = [...rows].sort((a, b) => b.rev - a.rev)[0];
+          const topSpender = [...rows].sort((a, b) => b.exp - a.exp)[0];
+          const wildLand = (gameState.animals || []).filter((a) => !a.isAquatic).length;
+          const wildFish = (gameState.animals || []).filter((a) => a.isAquatic).length;
+          const scarceHunting = hunt.failuresNoPrey >= 2 || wildLand <= 3;
+
+          return (
+            <div className="space-y-3">
+              {/* Summary KPI cards */}
+              <div className="grid grid-cols-2 gap-2">
+                <div className="p-2 bg-black/30 border border-emerald-500/30">
+                  <div className="text-[10px] text-[#cbb996]">Receita Instalações</div>
+                  <div className="font-mono-num text-base font-bold text-emerald-300">+{totalRev}o</div>
+                </div>
+                <div className="p-2 bg-black/30 border border-rose-500/30">
+                  <div className="text-[10px] text-[#cbb996]">Gastos (Manut.+Sal.)</div>
+                  <div className="font-mono-num text-base font-bold text-rose-300">-{totalExp}o</div>
+                </div>
+                <div className="p-2 bg-black/30 border border-amber-500/30">
+                  <div className="text-[10px] text-[#cbb996]">Lucro Líquido</div>
+                  <div className={`font-mono-num text-sm font-bold ${totalRev - totalExp >= 0 ? 'text-amber-300' : 'text-rose-300'}`}>
+                    {totalRev - totalExp >= 0 ? '+' : ''}{totalRev - totalExp}o
+                  </div>
+                </div>
+                <div className="p-2 bg-black/30 border border-sky-500/30">
+                  <div className="text-[10px] text-[#cbb996]">Dívidas a Receber</div>
+                  <div className="font-mono-num text-sm font-bold text-sky-300">{totalDebt}o</div>
+                </div>
+              </div>
+
+              {/* Highlights: Biggest earner / spender */}
+              <div className="grid grid-cols-2 gap-2 text-[10.5px]">
+                <div className="p-2 bg-emerald-950/35 border border-emerald-600/30">
+                  <div className="text-emerald-200/80 uppercase text-[9.5px] font-semibold">Maior Arrecadação</div>
+                  <div className="font-semibold text-[#f5e6c4] truncate mt-0.5">
+                    {topEarner ? getBuildingDisplayName(topEarner.b) : '—'}
+                  </div>
+                  <div className="font-mono-num text-emerald-300 font-bold">
+                    {topEarner ? `${topEarner.rev}o` : '0o'}
+                  </div>
+                </div>
+                <div className="p-2 bg-rose-950/35 border border-rose-600/30">
+                  <div className="text-rose-200/80 uppercase text-[9.5px] font-semibold">Maior Gasto</div>
+                  <div className="font-semibold text-[#f5e6c4] truncate mt-0.5">
+                    {topSpender ? getBuildingDisplayName(topSpender.b) : '—'}
+                  </div>
+                  <div className="font-mono-num text-rose-300 font-bold">
+                    {topSpender ? `${topSpender.exp}o` : '0o'}
+                  </div>
+                </div>
+              </div>
+
+              {/* Per-facility breakdown table */}
+              <div className="p-2 bg-black/30 border border-amber-500/20 space-y-1.5">
+                <div className="font-semibold text-[#f5e6c4] text-[11px]">Balanço por Instalação</div>
+                <div className="max-h-44 overflow-y-auto space-y-1 pr-0.5">
+                  {[...rows]
+                    .sort((a, b) => b.net - a.net)
+                    .map(({ b, rev, upkeep, wages, net }) => (
+                      <button
+                        key={b.id}
+                        onClick={() => {
+                          onSelectEntity({ type: 'building', id: b.id });
+                          onFocusPos(b.x, b.y);
+                        }}
+                        className="w-full text-left px-2 py-1 bg-white/5 hover:bg-white/10 flex items-center justify-between gap-2 text-[10.5px] cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[#f0dfb8] truncate">{getBuildingDisplayName(b)}</div>
+                          <div className="text-[9.5px] text-[#a89574] font-mono-num">
+                            Rec: +{rev}o · Man: {upkeep}o · Sal: {wages}o
+                          </div>
+                        </div>
+                        <span className={`font-mono-num font-bold shrink-0 ${net >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                          {net >= 0 ? '+' : ''}{net}o
+                        </span>
+                      </button>
+                    ))}
+                </div>
+              </div>
+
+              {/* Hunting & Fishing Metrics */}
+              <div className={`p-2.5 border space-y-1.5 ${scarceHunting ? 'bg-amber-950/45 border-amber-500/55' : 'bg-black/30 border-emerald-500/25'}`}>
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[#f5e6c4] text-[11px]">Fauna, Caça e Pesca</span>
+                  <span className="font-mono-num text-[10px] text-[#d4c4a4]">
+                    Terra: {wildLand} · Peixes: {wildFish}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5 text-center font-mono-num text-[10.5px]">
+                  <div className="bg-black/25 p-1">
+                    <div className="text-[9px] text-[#bfb094]">Tentativas</div>
+                    <div className="font-bold text-[#f5e6c4]">{hunt.attempts}</div>
+                  </div>
+                  <div className="bg-black/25 p-1">
+                    <div className="text-[9px] text-[#bfb094]">Caças / Peixes</div>
+                    <div className="font-bold text-emerald-300">{hunt.successes} / {hunt.fishCaught}</div>
+                  </div>
+                  <div className="bg-black/25 p-1">
+                    <div className="text-[9px] text-[#bfb094]">Sem Presa</div>
+                    <div className={`font-bold ${hunt.failuresNoPrey > 0 ? 'text-amber-300' : 'text-[#cbb996]'}`}>
+                      {hunt.failuresNoPrey}
+                    </div>
+                  </div>
+                </div>
+                {scarceHunting && (
+                  <p className="text-[10.5px] text-amber-200 leading-snug">
+                    ⚠ Caça escassa! Construa uma <strong>Casa de Criação de Caça</strong> (coelhos/alces) ou <strong>Viveiro de Peixes</strong> na aba Construir.
+                  </p>
+                )}
+              </div>
+
+              {/* Park Rules: Duels, Bets & Tax */}
+              <div className="p-2.5 bg-black/30 border border-amber-500/25 space-y-2">
+                <div className="font-semibold text-[#f5e6c4] text-[11px]">Regras do Parque (Duelos)</div>
+                <label className="flex items-center justify-between gap-2 text-[11px] text-[#e8d9bc] cursor-pointer">
+                  <span>Permitir desafios / duelos entre aventureiros</span>
+                  <input
+                    type="checkbox"
+                    checked={rules.allowDuels}
+                    onChange={(e) => onUpdateParkRules({ allowDuels: e.target.checked })}
+                    className="accent-amber-500 cursor-pointer"
+                  />
+                </label>
+                <label className={`flex items-center justify-between gap-2 text-[11px] cursor-pointer ${rules.allowDuels ? 'text-[#e8d9bc]' : 'text-stone-500'}`}>
+                  <span>Permitir apostas (ouro e itens) nos duelos</span>
+                  <input
+                    type="checkbox"
+                    disabled={!rules.allowDuels}
+                    checked={rules.allowDuelBets}
+                    onChange={(e) => onUpdateParkRules({ allowDuelBets: e.target.checked })}
+                    className="accent-amber-500 cursor-pointer"
+                  />
+                </label>
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[10.5px] text-[#d4c4a4]">
+                    <span>Taxa / imposto por combate</span>
+                    <span className="font-mono-num font-bold text-amber-300">{rules.duelTaxGold} ouro</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={40}
+                    disabled={!rules.allowDuels}
+                    value={rules.duelTaxGold}
+                    onChange={(e) => onUpdateParkRules({ duelTaxGold: Number(e.target.value) })}
+                    className="w-full accent-amber-500 cursor-pointer"
+                  />
+                </div>
+                <div className="text-[10px] text-[#a89574] font-mono-num pt-1 border-t border-white/10">
+                  Duelos realizados: {hunt.duelsHeld} · Imposto arrecadado: {hunt.duelTaxCollected}o
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
         {/* === FAVORITOS === */}
         {tab === 'favorites' && (
           <div className="space-y-2.5">
@@ -203,58 +412,116 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
                         <span>Eventos de Monstros</span>
                       </div>
                       <div className="text-[10.5px] text-[#e0b8b0]">
-                        {gameState.activeEventLabel
+                        {eventInfo.paused
+                          ? 'Fila PAUSADA'
+                          : gameState.activeEventLabel
                           ? gameState.activeEventLabel
                           : eventInfo.hasActiveEvent
                           ? 'Invasão em andamento!'
                           : `Próximo ataque em ~${Math.ceil(eventInfo.nextTimer)}s`}
                       </div>
                     </div>
-                    <button
-                      onClick={onTriggerEvent}
-                      className="px-2.5 py-1.5 bg-rose-800 hover:bg-rose-700 border border-rose-400/50 text-[10.5px] font-semibold text-white cursor-pointer shrink-0"
-                    >
-                      Liberar Evento
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        onClick={onToggleEventQueuePause}
+                        title={eventInfo.paused ? 'Retomar fila de eventos' : 'Pausar fila de eventos'}
+                        className={`px-2 py-1.5 border text-[10.5px] font-semibold flex items-center gap-1 cursor-pointer ${
+                          eventInfo.paused
+                            ? 'bg-emerald-800 border-emerald-400/60 text-white hover:bg-emerald-700'
+                            : 'bg-amber-800 border-amber-400/60 text-white hover:bg-amber-700'
+                        }`}
+                      >
+                        {eventInfo.paused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
+                        <span>{eventInfo.paused ? 'Retomar' : 'Pausar'}</span>
+                      </button>
+                      <button
+                        onClick={onTriggerEvent}
+                        className="px-2 py-1.5 bg-rose-800 hover:bg-rose-700 border border-rose-400/50 text-[10.5px] font-semibold text-white cursor-pointer"
+                      >
+                        Liberar
+                      </button>
+                    </div>
                   </div>
 
-                  {/* Fila de próximos monstros nos eventos */}
-                  {eventInfo.queue.length > 0 && (
-                    <div className="pt-1.5 border-t border-rose-500/25 space-y-1.5">
-                      <div className="text-[10px] uppercase tracking-wider text-rose-200/85 font-semibold">
-                        Fila dos próximos eventos
-                      </div>
-                      <div className="grid grid-cols-5 gap-1">
-                        {eventInfo.queue.slice(0, 5).map((kind, idx) => {
-                          const def = MONSTER_DEFS[kind];
-                          const isNext = idx === 0;
-                          return (
-                            <div
-                              key={`${kind}-${idx}`}
-                              title={`${def.name} (Nv.${def.baseLevel})`}
-                              className={`flex flex-col items-center p-1 border text-center ${
-                                isNext
-                                  ? 'bg-rose-900/60 border-amber-400/70'
-                                  : 'bg-black/35 border-rose-500/25'
-                              }`}
-                            >
-                              <span
-                                className={`text-[8.5px] font-mono-num leading-none mb-0.5 ${
-                                  isNext ? 'text-amber-300 font-bold' : 'text-stone-400'
-                                }`}
-                              >
-                                {isNext ? '#1 PRÓX.' : `#${idx + 1}`}
+                  {/* Fila gerenciável de próximos monstros */}
+                  <div className="pt-1.5 border-t border-rose-500/25 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] uppercase tracking-wider text-rose-200/85 font-semibold">
+                        Fila de Ameaças (reordene ou remova)
+                      </span>
+                    </div>
+                    <div className="space-y-1 max-h-40 overflow-y-auto pr-0.5">
+                      {eventInfo.queue.map((kind, idx) => {
+                        const def = MONSTER_DEFS[kind];
+                        const isNext = idx === 0;
+                        return (
+                          <div
+                            key={`${kind}-${idx}`}
+                            className={`flex items-center justify-between gap-2 px-2 py-1 border ${
+                              isNext
+                                ? 'bg-rose-900/60 border-amber-400/70'
+                                : 'bg-black/35 border-rose-500/25'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className={`text-[9.5px] font-mono-num w-6 shrink-0 ${isNext ? 'text-amber-300 font-bold' : 'text-stone-400'}`}>
+                                #{idx + 1}
                               </span>
-                              <MonsterSpriteThumb kind={kind} size={24} />
-                              <span className="text-[8.5px] leading-tight text-[#f6e3d8] truncate w-full">
-                                {def.name.split(' ')[0]}
+                              <MonsterSpriteThumb kind={kind} size={22} />
+                              <span className="text-[10.5px] text-[#f6e3d8] truncate">
+                                {def.name}
                               </span>
                             </div>
-                          );
-                        })}
-                      </div>
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              <button
+                                disabled={idx === 0}
+                                onClick={() => onMoveEventQueueItem(idx, -1)}
+                                title="Mover para cima"
+                                className="p-0.5 text-[#e8d9bc] hover:bg-white/15 disabled:opacity-30 cursor-pointer"
+                              >
+                                <ArrowUp className="w-3 h-3" />
+                              </button>
+                              <button
+                                disabled={idx === eventInfo.queue.length - 1}
+                                onClick={() => onMoveEventQueueItem(idx, 1)}
+                                title="Mover para baixo"
+                                className="p-0.5 text-[#e8d9bc] hover:bg-white/15 disabled:opacity-30 cursor-pointer"
+                              >
+                                <ArrowDown className="w-3 h-3" />
+                              </button>
+                              <button
+                                onClick={() => onRemoveEventQueueItem(idx)}
+                                title="Remover da fila"
+                                className="p-0.5 text-rose-300 hover:bg-rose-800/60 cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
-                  )}
+                    <div className="flex items-center gap-1 pt-1">
+                      <select
+                        value={addKind}
+                        onChange={(e) => setAddKind(e.target.value as MonsterKind)}
+                        className="flex-1 bg-[#1e150e] border border-amber-500/35 text-[#f5e6c4] text-[10.5px] px-1.5 py-1"
+                      >
+                        {EVENT_MONSTER_POOL.map((p) => (
+                          <option key={p.kind} value={p.kind}>
+                            {MONSTER_DEFS[p.kind].name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        onClick={() => onAddEventQueueItem(addKind)}
+                        className="px-2 py-1 bg-amber-800 hover:bg-amber-700 border border-amber-400/50 text-[10.5px] font-semibold text-white flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Add</span>
+                      </button>
+                    </div>
+                  </div>
 
                   {/* Pool possível por prestígio */}
                   <div className="pt-1.5 border-t border-rose-500/20 space-y-1">
@@ -514,17 +781,11 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
                       {temples.map((t) => {
                         const def = BUILDINGS[t.defId];
                         const cost = def.resurrectCost!;
-                        const ok = canAfford(gameState.resources, cost);
                         return (
                           <button
                             key={t.id}
-                            disabled={!ok}
                             onClick={() => onResurrect(v.id, t.id)}
-                            className={`px-2 py-1 border text-[10.5px] text-left transition-colors ${
-                              ok
-                                ? 'bg-amber-900/45 border-amber-400/50 hover:bg-amber-800/60 text-[#f5e7c4] cursor-pointer'
-                                : 'bg-black/25 border-stone-700 text-stone-400 cursor-not-allowed'
-                            }`}
+                            className="px-2 py-1 border text-[10.5px] text-left transition-colors bg-amber-900/45 border-amber-400/50 hover:bg-amber-800/60 text-[#f5e7c4] cursor-pointer"
                           >
                             <div className="font-semibold truncate">{def.shortName}</div>
                             <div className="font-mono-num text-[10px]">

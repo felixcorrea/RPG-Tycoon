@@ -1,4 +1,5 @@
 import {
+  ATTR_SHORT,
   BUILDINGS,
   CLASS_INFO,
   CURSE_NAMES,
@@ -21,6 +22,7 @@ import {
   RACES,
   RACE_SKIN_COLORS,
   SAND_COST,
+  STAT_GEAR_POOL,
   SURNAMES,
   WATER_COST,
 } from './catalog';
@@ -28,22 +30,29 @@ import { sound } from './sound';
 import {
   AdventurerClass,
   AdventurerTier,
+  AttributeKey,
+  Attributes,
   BuildingDef,
   BuildingInstance,
+  DiceRollEntry,
   Difficulty,
   ExpansionSector,
   GameState,
   Gender,
+  HuntStats,
   LogEntry,
   MonsterKind,
   MonsterSpawnConfig,
   MonsterUnit,
+  ParkRules,
   Party,
   Race,
   Resources,
   Tile,
   UISnapshot,
   Visitor,
+  WildAnimal,
+  WildAnimalKind,
 } from './types';
 
 const SAVE_KEY = 'cidadela_dos_herois_save_v2';
@@ -64,6 +73,234 @@ function randRange(min: number, max: number): number {
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
+}
+
+// =========================================================================
+// RPG ATTRIBUTES (3d6), d20 CHECKS & DEBT SETTLEMENT
+// =========================================================================
+export function roll3d6(): number {
+  return (
+    1 + Math.floor(Math.random() * 6) +
+    (1 + Math.floor(Math.random() * 6)) +
+    (1 + Math.floor(Math.random() * 6))
+  );
+}
+
+export function rollAttributes3d6(): Attributes {
+  return {
+    forca: roll3d6(),
+    constituicao: roll3d6(),
+    destreza: roll3d6(),
+    inteligencia: roll3d6(),
+    carisma: roll3d6(),
+    sabedoria: roll3d6(),
+  };
+}
+
+export function getEffectiveAttr(v: Visitor, attr: AttributeKey): number {
+  const base = v.attributes?.[attr] ?? 10;
+  const gearBonus = (v.statGear || [])
+    .filter((g) => g.attribute === attr)
+    .reduce((s, g) => s + g.bonus, 0);
+  return base + gearBonus;
+}
+
+export function getAttrMod(score: number): number {
+  return Math.floor((score - 10) / 2);
+}
+
+export function getVisitorAttrMod(v: Visitor, attr: AttributeKey): number {
+  return getAttrMod(getEffectiveAttr(v, attr));
+}
+
+function recordDiceRoll(
+  state: GameState,
+  v: Visitor,
+  action: string,
+  attribute: AttributeKey,
+  dc: number,
+  bonus = 0,
+  isGroup = false
+): DiceRollEntry {
+  const die = 1 + Math.floor(Math.random() * 20);
+  const modifier = getVisitorAttrMod(v, attribute);
+  const total = die + modifier + bonus;
+  const critical: 'crit' | 'fumble' | undefined =
+    die === 20 ? 'crit' : die === 1 ? 'fumble' : undefined;
+  const success = die === 20 ? true : die === 1 ? false : total >= dc;
+  const entry: DiceRollEntry = {
+    id: uid('roll'),
+    day: state.day,
+    action,
+    attribute,
+    die,
+    modifier,
+    bonus,
+    total,
+    dc,
+    success,
+    isGroup,
+    critical,
+  };
+  if (!Array.isArray(v.diceRolls)) v.diceRolls = [];
+  v.diceRolls.unshift(entry);
+  if (v.diceRolls.length > 24) v.diceRolls.length = 24;
+  return entry;
+}
+
+function grantVisitorGold(state: GameState, v: Visitor, amount: number, sourceLabel?: string) {
+  const gain = Math.max(0, Math.round(amount));
+  if (gain <= 0) return;
+  v.gold += gain;
+  if (v.debtGold && v.debtGold > 0 && v.gold > 0) {
+    const payBack = Math.min(v.debtGold, v.gold);
+    v.gold -= payBack;
+    v.debtGold -= payBack;
+    state.resources.gold += payBack;
+    state.totalRevenue += payBack;
+    if (v.debtGold <= 0) {
+      addThought(v, `Quitei toda a minha dívida de ressurreição com o parque!`, state.day);
+      addLog(state, 'info', `${v.name} quitou sua dívida de ressurreição (+${payBack}o ao parque).`, v.id, 'visitor');
+    } else if (sourceLabel) {
+      addThought(v, `Paguei ${payBack}o da minha dívida (resta ${v.debtGold}o).`, state.day);
+    }
+  }
+}
+
+export function getDefaultParkRules(): ParkRules {
+  return { allowDuels: true, allowDuelBets: true, duelTaxGold: 8 };
+}
+
+export function getDefaultHuntStats(): HuntStats {
+  return {
+    attempts: 0,
+    successes: 0,
+    failuresNoPrey: 0,
+    failuresRoll: 0,
+    fishCaught: 0,
+    duelsHeld: 0,
+    duelTaxCollected: 0,
+  };
+}
+
+export function updateParkRules(state: GameState, patch: Partial<ParkRules>) {
+  if (!state.parkRules) state.parkRules = getDefaultParkRules();
+  if (typeof patch.allowDuels === 'boolean') state.parkRules.allowDuels = patch.allowDuels;
+  if (typeof patch.allowDuelBets === 'boolean') state.parkRules.allowDuelBets = patch.allowDuelBets;
+  if (typeof patch.duelTaxGold === 'number') {
+    state.parkRules.duelTaxGold = clamp(Math.round(patch.duelTaxGold), 0, 200);
+  }
+}
+
+export function setVisitorCloakColor(state: GameState, visitorId: string, color: string): boolean {
+  const v = state.visitors.find((x) => x.id === visitorId);
+  if (!v) return false;
+  v.cloakColor = color;
+  return true;
+}
+
+export function setVisitorTitle(state: GameState, visitorId: string, title: string): boolean {
+  const v = state.visitors.find((x) => x.id === visitorId);
+  if (!v) return false;
+  const trimmed = title.trim().slice(0, 28);
+  v.customTitle = trimmed.length > 0 ? trimmed : undefined;
+  return true;
+}
+
+export function setBuildingBannerColor(state: GameState, buildingId: string, color?: string): boolean {
+  const b = state.buildings.find((x) => x.id === buildingId);
+  if (!b) return false;
+  b.bannerColor = color || undefined;
+  return true;
+}
+
+export function setMonsterTint(state: GameState, monsterId: string, color?: string): boolean {
+  const m = state.monsters.find((x) => x.id === monsterId);
+  if (!m) return false;
+  m.customTint = color || undefined;
+  return true;
+}
+
+export function getDungeonEffectiveStats(b: BuildingInstance) {
+  const def = BUILDINGS[b.defId];
+  const extraFloors = b.extraFloors || 0;
+  const bossLevelBonus = b.bossLevelBonus || 0;
+  const treasureLevel = b.treasureLevel || 0;
+  const trapLevel = b.trapLevel || 0;
+  const floors = (def?.floors || 2) + extraFloors;
+  const bossLevel = (def?.recommendedMinLevel || 1) + 1 + bossLevelBonus;
+  const duration = Math.round((def?.serviceDuration || 10) + extraFloors * 3.8);
+  const rewardMult = 1 + treasureLevel * 0.28 + extraFloors * 0.14;
+  const trapDc = 10 + Math.floor(floors * 0.8) + trapLevel * 2;
+  return {
+    floors,
+    extraFloors,
+    bossLevel,
+    bossLevelBonus,
+    treasureLevel,
+    trapLevel,
+    duration,
+    rewardMult,
+    trapDc,
+    rewardMin: Math.round((def?.rewardGoldMin || 40) * rewardMult),
+    rewardMax: Math.round((def?.rewardGoldMax || 80) * rewardMult),
+    essenceDrop: (def?.essenceDrop || 1) + Math.floor((treasureLevel + extraFloors) / 2),
+  };
+}
+
+export function getDungeonUpgradeCosts(b: BuildingInstance) {
+  const ef = b.extraFloors || 0;
+  const bl = b.bossLevelBonus || 0;
+  const tl = b.treasureLevel || 0;
+  const tr = b.trapLevel || 0;
+  return {
+    floor: { gold: 180 + ef * 140, materials: 8 + ef * 5, essence: 1 + Math.floor(ef / 2) },
+    boss: { gold: 160 + bl * 120, materials: 4 + bl * 3, essence: 1 + Math.floor(bl / 2) },
+    treasure: { gold: 190 + tl * 135, materials: 6 + tl * 4, essence: 2 + Math.floor(tl / 2) },
+    trap: { gold: 120 + tr * 95, materials: 5 + tr * 3, essence: 0 },
+  };
+}
+
+export function upgradeDungeon(
+  state: GameState,
+  buildingId: string,
+  kind: 'floor' | 'boss' | 'treasure' | 'trap'
+): { ok: boolean; message: string } {
+  const b = state.buildings.find((x) => x.id === buildingId);
+  if (!b) return { ok: false, message: 'Masmorra não encontrada.' };
+  const def = BUILDINGS[b.defId];
+  if (!def || def.category !== 'dungeon') return { ok: false, message: 'Não é uma masmorra.' };
+  const costs = getDungeonUpgradeCosts(b);
+  const cost = costs[kind];
+  if (!canAfford(state.resources, cost)) {
+    sound.error();
+    return { ok: false, message: 'Recursos insuficientes.' };
+  }
+  deductResources(state.resources, cost);
+  if (kind === 'floor') {
+    b.extraFloors = (b.extraFloors || 0) + 1;
+    const st = getDungeonEffectiveStats(b);
+    addFloat(state, b.x, b.y, `+1 Andar (${st.floors}a)`, '#ffd066', 48);
+    sound.build();
+    return { ok: true, message: `${getBuildingDisplayName(b)} agora tem ${st.floors} andares (${st.duration}s)!` };
+  }
+  if (kind === 'boss') {
+    b.bossLevelBonus = (b.bossLevelBonus || 0) + 1;
+    const st = getDungeonEffectiveStats(b);
+    addFloat(state, b.x, b.y, `Chefe Nv.${st.bossLevel}`, '#ff8066', 48);
+    sound.build();
+    return { ok: true, message: `Chefe elevado para Nv. ${st.bossLevel}!` };
+  }
+  if (kind === 'treasure') {
+    b.treasureLevel = (b.treasureLevel || 0) + 1;
+    addFloat(state, b.x, b.y, `Tesouro Nv.${b.treasureLevel}`, '#ffe082', 48);
+    sound.build();
+    return { ok: true, message: `Tesouros aprimorados para Nv. ${b.treasureLevel}!` };
+  }
+  b.trapLevel = (b.trapLevel || 0) + 1;
+  addFloat(state, b.x, b.y, `Armadilhas Nv.${b.trapLevel}`, '#d4a3ff', 48);
+  sound.build();
+  return { ok: true, message: `Armadilhas elevadas para Nv. ${b.trapLevel}!` };
 }
 
 export function getScaledCost(base: Resources, mult: number): Resources {
@@ -348,7 +585,9 @@ function createVisitor(
   const armorLevel = isApprentice ? 1 : isLegend ? 3 : Math.random() < 0.35 ? 2 : 1;
   const mountLevel = isLegend ? (Math.random() < 0.55 ? 4 : 3) : Math.random() < 0.25 && !isApprentice ? 1 : 0;
 
-  const maxHp = 40 + level * 13 + (classInfo.role === 'tank' ? 16 : 0) + armorLevel * 7;
+  const attributes = rollAttributes3d6();
+  const conMod = getAttrMod(attributes.constituicao);
+  const maxHp = Math.max(30, 40 + level * 13 + conMod * 5 + (classInfo.role === 'tank' ? 16 : 0) + armorLevel * 7);
   const gold = isApprentice
     ? Math.floor(randRange(75, 130))
     : isLegend
@@ -386,6 +625,13 @@ function createVisitor(
     mountLevel,
     mountName: MOUNT_NAMES[mountLevel],
     potions: isApprentice ? 1 : isLegend ? 3 : 1 + Math.floor(Math.random() * 2),
+    attributes,
+    diceRolls: [],
+    statGear: [],
+    hasFishingRod: Math.random() < (advClass === 'Caçador' ? 0.65 : 0.16),
+    rawMeat: 0,
+    cookedMeals: Math.random() < 0.25 ? 1 : 0,
+    debtGold: 0,
     blessings: isLegend
       ? [{ deity: 'solaris', name: 'Bênção Solar', powerBonus: 0.14, defenseBonus: 0.12, expiresAtDay: state.day + 4 }]
       : [],
@@ -398,6 +644,10 @@ function createVisitor(
     dungeonsCleared: isLegend ? Math.floor(randRange(6, 14)) : isApprentice ? 0 : Math.floor(randRange(0, 3)),
     questsCompleted: isLegend ? Math.floor(randRange(10, 22)) : Math.floor(randRange(0, 4)),
     monstersDefeated: 0,
+    animalsHunted: 0,
+    duelsWon: 0,
+    duelsLost: 0,
+    renown: isLegend ? Math.floor(randRange(18, 45)) : 0,
     totalSpent: 0,
     partyId,
     x: pos.x,
@@ -411,6 +661,7 @@ function createVisitor(
     targetBuildingId: null,
     activityTimer: 0,
     activityLabel: spawnAt ? 'Explorando o vale' : 'Chegando ao parque',
+    desireLabel: 'Explorar o vale',
     waitTimer: 0,
     questTimer: 0,
     raidGroupIds: [],
@@ -483,6 +734,7 @@ export function createInitialGameState(difficulty: Difficulty = 'normal'): GameS
     sectors,
     buildings: [],
     monsters: [],
+    animals: [],
     visitors: [],
     parties: [],
     floatingTexts: [],
@@ -498,6 +750,9 @@ export function createInitialGameState(difficulty: Difficulty = 'normal'): GameS
     nextEventTimer: 95,
     activeEventLabel: null,
     eventQueue: [],
+    eventQueuePaused: false,
+    parkRules: getDefaultParkRules(),
+    huntStats: getDefaultHuntStats(),
     dailyUpkeepPaidDay: 1,
     gatePos,
     graveyardPos,
@@ -630,6 +885,13 @@ export function createInitialGameState(difficulty: Difficulty = 'normal'): GameS
   // One starter weak Slime near the Bosque so players see map combat & monster upgrades immediately
   const starterSlime = createMonsterUnit('slime', 28, 22, false);
   state.monsters.push(starterSlime);
+
+  // Starter wild animals (rabbits, elk, and pond fish)
+  spawnWildAnimalAt(state, 'coelho', 28, 24);
+  spawnWildAnimalAt(state, 'coelho', 27, 22);
+  spawnWildAnimalAt(state, 'alce', 29, 25);
+  spawnWildAnimalAt(state, 'peixe', 19, 25);
+  spawnWildAnimalAt(state, 'peixe', 20, 26);
 
   // Spawn initial bustling cast
   const starterParty = createParty(state, false);
@@ -848,15 +1110,212 @@ function getStandOffTile(state: GameState, mon: MonsterUnit, seedIndex: number):
   return valid[Math.abs(seedIndex) % valid.length];
 }
 
+function findWaterPath(
+  state: GameState,
+  startX: number,
+  startY: number,
+  endX: number,
+  endY: number
+): Array<{ x: number; y: number }> {
+  const sx = clamp(Math.round(startX), 0, GRID_SIZE - 1);
+  const sy = clamp(Math.round(startY), 0, GRID_SIZE - 1);
+  const ex = clamp(Math.round(endX), 0, GRID_SIZE - 1);
+  const ey = clamp(Math.round(endY), 0, GRID_SIZE - 1);
+  if (sx === ex && sy === ey) return [];
+  const idx = (x: number, y: number) => y * GRID_SIZE + x;
+  const visited = new Uint8Array(GRID_SIZE * GRID_SIZE);
+  const prev = new Int16Array(GRID_SIZE * GRID_SIZE);
+  prev.fill(-1);
+  const q: Array<{ x: number; y: number }> = [{ x: sx, y: sy }];
+  visited[idx(sx, sy)] = 1;
+  const dirs = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+  let found = false;
+  while (q.length > 0) {
+    const cur = q.shift()!;
+    if (cur.x === ex && cur.y === ey) {
+      found = true;
+      break;
+    }
+    for (const [dx, dy] of dirs) {
+      const nx = cur.x + dx;
+      const ny = cur.y + dy;
+      if (nx < 0 || ny < 0 || nx >= GRID_SIZE || ny >= GRID_SIZE) continue;
+      const ni = idx(nx, ny);
+      if (visited[ni]) continue;
+      const t = state.tiles[ny][nx];
+      if (t.terrain !== 'water') continue;
+      visited[ni] = 1;
+      prev[ni] = idx(cur.x, cur.y);
+      q.push({ x: nx, y: ny });
+    }
+  }
+  if (!found) return [];
+  const out: Array<{ x: number; y: number }> = [];
+  let cur = idx(ex, ey);
+  while (cur !== -1 && cur !== idx(sx, sy)) {
+    out.push({ x: cur % GRID_SIZE, y: Math.floor(cur / GRID_SIZE) });
+    cur = prev[cur];
+  }
+  out.reverse();
+  return out;
+}
+
+function findNearestDockForBoat(
+  state: GameState,
+  x: number,
+  y: number
+): { dock: BuildingInstance; waterTile: { x: number; y: number } } | null {
+  const docks = state.buildings.filter((b) => BUILDINGS[b.defId]?.isBoatDock);
+  let best: { dock: BuildingInstance; waterTile: { x: number; y: number }; d: number } | null = null;
+  for (const dock of docks) {
+    const wt = getAdjacentWaterTile(state, dock.x, dock.y);
+    if (!wt) continue;
+    const d = Math.hypot(wt.x - x, wt.y - y);
+    if (!best || d < best.d) {
+      best = { dock, waterTile: wt, d };
+    }
+  }
+  return best ? { dock: best.dock, waterTile: best.waterTile } : null;
+}
+
+function spawnWildAnimalAt(
+  state: GameState,
+  kind: WildAnimalKind,
+  x: number,
+  y: number,
+  sourceBuildingId?: string
+): WildAnimal | null {
+  const tile = state.tiles[Math.round(y)]?.[Math.round(x)];
+  if (!tile) return null;
+  const isAquatic = kind === 'peixe';
+  if (isAquatic && tile.terrain !== 'water') return null;
+  if (!isAquatic && (tile.terrain === 'water' || tile.buildingId)) return null;
+  if (!Array.isArray(state.animals)) state.animals = [];
+  const baseName =
+    kind === 'coelho' ? 'Coelho Ágil' : kind === 'alce' ? 'Alce da Mata' : 'Truta do Rio';
+  const baseHp = kind === 'coelho' ? 18 : kind === 'alce' ? 42 : 16;
+  const animal: WildAnimal = {
+    id: uid('ani'),
+    kind,
+    name: baseName,
+    x,
+    y,
+    homeX: x,
+    homeY: y,
+    hp: baseHp,
+    maxHp: baseHp,
+    ageSeconds: 0,
+    renown: 0,
+    tier: 1,
+    hiddenTimer: 0,
+    fleeCooldown: 0,
+    patrolTimer: randRange(1.5, 4),
+    facing: Math.random() < 0.5 ? -1 : 1,
+    isAquatic,
+    sourceBuildingId,
+  };
+  state.animals.push(animal);
+  return animal;
+}
+
+function updateWildAnimals(state: GameState, dt: number) {
+  if (!Array.isArray(state.animals)) state.animals = [];
+  for (const a of state.animals) {
+    a.ageSeconds += dt;
+    if (a.hiddenTimer > 0) a.hiddenTimer = Math.max(0, a.hiddenTimer - dt);
+    if (a.fleeCooldown > 0) a.fleeCooldown = Math.max(0, a.fleeCooldown - dt);
+
+    // Aging grants renown, HP, and mythic titles!
+    const newRenown = Math.floor(a.ageSeconds / 24);
+    if (newRenown > a.renown) {
+      a.renown = newRenown;
+      const newTier = a.renown >= 10 ? 4 : a.renown >= 6 ? 3 : a.renown >= 3 ? 2 : 1;
+      if (newTier > a.tier) {
+        a.tier = newTier;
+        const base = a.kind === 'coelho' ? 'Coelho' : a.kind === 'alce' ? 'Alce' : 'Peixe';
+        a.name =
+          newTier === 4
+            ? `${base} Lendário`
+            : newTier === 3
+            ? `${base} Ancião`
+            : `${base} Esperto`;
+        a.maxHp = Math.round(a.maxHp * 1.45);
+        a.hp = a.maxHp;
+      }
+    }
+
+    // Agile evasion: flee and occasionally hide when hunters approach!
+    if (a.fleeCooldown <= 0 && !a.isAquatic) {
+      const threat = state.visitors.find(
+        (v) => v.alive && !v.inBoat && v.state === 'WANDERING' && Math.hypot(v.x - a.x, v.y - a.y) < 2.2
+      );
+      if (threat && Math.random() < 0.35 * dt * 2.5) {
+        const dx = a.x - threat.x;
+        const dy = a.y - threat.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const tx = clamp(Math.round(a.x + (dx / len) * 2.2), 1, GRID_SIZE - 2);
+        const ty = clamp(Math.round(a.y + (dy / len) * 2.2), 1, GRID_SIZE - 2);
+        const dest = state.tiles[ty]?.[tx];
+        if (dest && dest.unlocked && dest.terrain !== 'water' && !dest.buildingId) {
+          a.facing = tx >= a.x ? 1 : -1;
+          a.x = tx + randRange(-0.2, 0.2);
+          a.y = ty + randRange(-0.2, 0.2);
+        }
+        if (Math.random() < 0.35) a.hiddenTimer = randRange(4, 8);
+        a.fleeCooldown = 2.6;
+        continue;
+      }
+    }
+
+    a.patrolTimer -= dt;
+    if (a.patrolTimer <= 0) {
+      a.patrolTimer = randRange(2.4, 5.2);
+      const stepX = Math.round(a.x + pick([-1, 0, 1]));
+      const stepY = Math.round(a.y + pick([-1, 0, 1]));
+      const nt = state.tiles[stepY]?.[stepX];
+      if (
+        nt &&
+        nt.unlocked &&
+        ((a.isAquatic && nt.terrain === 'water') || (!a.isAquatic && nt.terrain !== 'water' && !nt.buildingId))
+      ) {
+        a.facing = stepX >= a.x ? 1 : -1;
+        a.x = stepX + randRange(-0.2, 0.2);
+        a.y = stepY + randRange(-0.2, 0.2);
+      }
+    }
+  }
+}
+
 function getVisitorPower(v: Visitor): number {
   const tierBonus = v.tier === 'Lenda Viva' ? 28 : v.tier === 'Aventureiro' ? 8 : 0;
   const classInfo = CLASS_INFO[v.advClass];
   const roleMod = classInfo.role === 'dps' ? 1.15 : classInfo.role === 'tank' ? 1.05 : 0.95;
-  let power = (v.level * 14 + v.weaponLevel * 12 + v.armorLevel * 8 + v.mountLevel * 7 + tierBonus) * roleMod;
+  const strMod = getVisitorAttrMod(v, 'forca');
+  const dexMod = getVisitorAttrMod(v, 'destreza');
+  const intMod = getVisitorAttrMod(v, 'inteligencia');
+  const conMod = getVisitorAttrMod(v, 'constituicao');
+  const attrBonus = Math.max(strMod, dexMod, intMod) * 3.5 + conMod * 2;
+  let power =
+    (v.level * 14 + v.weaponLevel * 12 + v.armorLevel * 8 + v.mountLevel * 7 + tierBonus + attrBonus) *
+    roleMod;
   const blessingMult = 1 + v.blessings.reduce((s, b) => s + b.powerBonus, 0);
   const curseMult = 1 - Math.min(0.45, v.curses.reduce((s, c) => s + c.penalty, 0));
   const energyMult = 0.72 + (v.energy / 100) * 0.35;
-  return power * blessingMult * curseMult * energyMult;
+  const hungerPenalty = v.hunger > 75 ? 0.85 : 1.0;
+  return Math.max(8, power * blessingMult * curseMult * energyMult * hungerPenalty);
+}
+
+function isMonsterAppropriateForVisitor(v: Visitor, m: MonsterUnit): boolean {
+  if (m.isCalamity) {
+    return v.tier === 'Lenda Viva' || v.level >= 7;
+  }
+  const maxAllowedLevel = v.tier === 'Aprendiz' ? 2 : v.level + 3;
+  return m.level <= maxAllowedLevel;
 }
 
 // =========================================================================
@@ -1227,14 +1686,46 @@ export function ensureEventQueue(state: GameState): MonsterKind[] {
 
 export function getEventMonsterQueue(state: GameState) {
   return {
-    queue: Array.isArray(state.eventQueue) ? state.eventQueue.slice(0, 5) : [],
+    queue: Array.isArray(state.eventQueue) ? state.eventQueue.slice(0, 8) : [],
     nextTimer: Math.max(0, state.nextEventTimer),
+    paused: !!state.eventQueuePaused,
     hasActiveEvent: state.monsters.some((m) => m.isEvent),
     pool: EVENT_MONSTER_POOL.map((e) => ({
       ...e,
       unlocked: state.parkPrestige >= e.minPrestige,
     })),
   };
+}
+
+export function toggleEventQueuePause(state: GameState): boolean {
+  state.eventQueuePaused = !state.eventQueuePaused;
+  return state.eventQueuePaused;
+}
+
+export function moveEventQueueItem(state: GameState, index: number, delta: -1 | 1): boolean {
+  const q = ensureEventQueue(state);
+  const target = index + delta;
+  if (index < 0 || index >= q.length || target < 0 || target >= q.length) return false;
+  const tmp = q[index];
+  q[index] = q[target];
+  q[target] = tmp;
+  return true;
+}
+
+export function removeEventQueueItem(state: GameState, index: number): boolean {
+  const q = ensureEventQueue(state);
+  if (index < 0 || index >= q.length) return false;
+  q.splice(index, 1);
+  ensureEventQueue(state);
+  return true;
+}
+
+export function addEventQueueItem(state: GameState, kind: MonsterKind): boolean {
+  if (!MONSTER_DEFS[kind]) return false;
+  const q = ensureEventQueue(state);
+  q.unshift(kind);
+  if (q.length > 10) q.length = 10;
+  return true;
 }
 
 export function triggerMonsterEvent(state: GameState): boolean {
@@ -1330,8 +1821,9 @@ function rallyAdventurersToMonster(state: GameState, mon: MonsterUnit, maxCount:
         v.state !== 'IN_BUILDING' &&
         v.state !== 'ON_QUEST' &&
         v.state !== 'LEAVING' &&
-        v.hp >= v.maxHp * 0.25 &&
-        v.huntingMonsterId !== mon.id
+        v.hp >= v.maxHp * 0.3 &&
+        v.huntingMonsterId !== mon.id &&
+        isMonsterAppropriateForVisitor(v, mon)
     )
     .sort((a, b) => Math.hypot(a.x - mon.x, a.y - mon.y) - Math.hypot(b.x - mon.x, b.y - mon.y));
 
@@ -1410,8 +1902,22 @@ function resolveMonsterSkirmish(state: GameState, m: MonsterUnit, fighters: Visi
     aliveFighters.reduce((s, r) => s + getVisitorPower(r), 0) *
     (aliveFighters.length >= 2 ? 1 + Math.min(0.4, (aliveFighters.length - 1) * 0.14) : 1);
   const monPower = getMonsterPower(m) * (1.28 + diff.lethalityMult * 0.34);
-  const winChance = clamp(0.14 + (heroPower / Math.max(12, monPower) - 0.8) * 0.65, 0.05, 0.86);
-  const won = Math.random() < winChance;
+  const groupBonus = aliveFighters.length >= 2 ? Math.min(4, aliveFighters.length - 1) : 0;
+  const dc = Math.max(8, Math.min(24, Math.round(11 + (monPower / Math.max(16, heroPower) - 0.85) * 6)));
+  let rollWins = 0;
+  for (const r of aliveFighters) {
+    const primaryAttr: AttributeKey =
+      r.advClass === 'Mago' || r.advClass === 'Bruxo'
+        ? 'inteligencia'
+        : r.advClass === 'Atirador' || r.advClass === 'Ladrão'
+        ? 'destreza'
+        : r.advClass === 'Sacerdote'
+        ? 'sabedoria'
+        : 'forca';
+    const roll = recordDiceRoll(state, r, `Combate vs ${m.name}`, primaryAttr, dc, groupBonus, aliveFighters.length >= 2);
+    if (roll.success) rollWins += 1;
+  }
+  const won = rollWins >= Math.ceil(aliveFighters.length / 2);
 
   aliveFighters.forEach((r, idx) => pushHeroOutsideMonster(state, r, m, idx));
 
@@ -1450,7 +1956,7 @@ function resolveMonsterSkirmish(state: GameState, m: MonsterUnit, fighters: Visi
       const bountyShare = baseShare + (remainder > 0 ? 1 : 0);
       if (remainder > 0) remainder -= 1;
       const totalGain = loot + bountyShare;
-      r.gold += totalGain;
+      grantVisitorGold(state, r, totalGain, m.name);
       r.xp += def.xpReward * (m.isEvent ? 1.4 : 1);
       r.prestige += m.isEvent ? 14 : 5;
       r.monstersDefeated = (r.monstersDefeated || 0) + 1;
@@ -1599,10 +2105,12 @@ function chooseNextAction(state: GameState, v: Visitor) {
     return;
   }
 
-  // 0. HIGHEST PRIORITY: Eliminate active land monsters threatening the park!
+  // 0. HIGHEST CALIBRATED PRIORITY: Fight active land monsters appropriate to hero level/tier!
   if (!v.inBoat) {
-    const activeLandMonsters = state.monsters.filter((m) => !m.isAquatic && m.respawnTimer <= 0);
-    if (activeLandMonsters.length > 0 && v.hp >= v.maxHp * 0.35) {
+    const activeLandMonsters = state.monsters.filter(
+      (m) => !m.isAquatic && m.respawnTimer <= 0 && isMonsterAppropriateForVisitor(v, m)
+    );
+    if (activeLandMonsters.length > 0 && v.hp >= v.maxHp * 0.38) {
       activeLandMonsters.sort((a, b) => {
         if (a.isEvent !== b.isEvent) return a.isEvent ? -1 : 1;
         return Math.hypot(a.x - v.x, a.y - v.y) - Math.hypot(b.x - v.x, b.y - v.y);
@@ -1617,7 +2125,8 @@ function chooseNextAction(state: GameState, v: Visitor) {
           v.raidGroupIds = [];
           v.path = path;
           v.state = 'WANDERING';
-          v.activityLabel = `Prioridade: combater ${mon.name}!`;
+          v.desireLabel = `Defendendo contra ${mon.name}`;
+          v.activityLabel = `Combatendo ${mon.name}!`;
           v.thoughtIcon = 'sword';
           v.thoughtIconTimer = 5;
           return;
@@ -1626,8 +2135,32 @@ function chooseNextAction(state: GameState, v: Visitor) {
     }
   }
 
-  // 1. Out of gold? Go on external quest to earn more!
-  if (v.gold < 30 && Math.random() < 0.8) {
+  // 0b. Use cooked meal from inventory if hungry!
+  if (v.hunger > 55 && (v.cookedMeals || 0) > 0) {
+    v.cookedMeals -= 1;
+    v.hunger = clamp(v.hunger - 58, 0, 100);
+    v.energy = clamp(v.energy + 18, 0, 100);
+    v.mood = clamp(v.mood + 10, 0, 100);
+    v.desireLabel = 'Comendo refeição assada';
+    addThought(v, 'Comi minha refeição assada e recuperei as forças!', state.day);
+    return;
+  }
+
+  // 0c. Raw meat in bag? Roast it at a fogueira!
+  if ((v.rawMeat || 0) > 0 && v.hunger > 35) {
+    const fires = getOpenBuildings(state, (def) => def.id === 'fogueira');
+    if (fires.length > 0) {
+      sendVisitorToBuilding(state, v, pick(fires), 'Assando caça na fogueira');
+      v.desireLabel = 'Assar carne na fogueira';
+      v.thoughtIcon = 'camp';
+      v.thoughtIconTimer = 3.5;
+      return;
+    }
+  }
+
+  // 1. Out of gold (or carrying debt)? Go on external quest to earn more!
+  if ((v.gold < 30 || (v.debtGold || 0) > 60) && Math.random() < 0.78) {
+    v.desireLabel = v.debtGold > 0 ? `Quitar dívida (${v.debtGold}o)` : 'Juntar ouro em missão';
     if (party) {
       // Notify party members who are free and also low on gold
       for (const mid of party.memberIds) {
@@ -1642,22 +2175,74 @@ function chooseNextAction(state: GameState, v: Visitor) {
     return;
   }
 
-  // 2. Injured, hungry, or exhausted -> Campground!
-  if (v.hp < v.maxHp * 0.65 || v.energy < 42 || v.hunger > 58) {
+  // 2. Injured, hungry, or exhausted -> Meals / Campground / Hunt / Fish!
+  if (v.hp < v.maxHp * 0.65 || v.energy < 42 || v.hunger > 55) {
+    // Hungry? Try hunting or fishing first sometimes!
+    if (v.hunger > 58 && !v.inBoat && Math.random() < (v.advClass === 'Caçador' ? 0.62 : 0.36)) {
+      if (!state.huntStats) state.huntStats = getDefaultHuntStats();
+      // Fishing requires a rod!
+      if (v.hasFishingRod && Math.random() < 0.42) {
+        const fish = (state.animals || []).find((a) => a.isAquatic && a.hiddenTimer <= 0);
+        if (fish) {
+          state.huntStats.attempts += 1;
+          const roll = recordDiceRoll(state, v, `Pescar ${fish.name}`, 'sabedoria', 10 + fish.tier * 2, getVisitorAttrMod(v, 'destreza') > 0 ? 1 : 0);
+          if (roll.success) {
+            state.huntStats.successes += 1;
+            state.huntStats.fishCaught += 1;
+            v.rawMeat = (v.rawMeat || 0) + 1;
+            v.renown = (v.renown || 0) + fish.tier * 2;
+            v.prestige += fish.tier * 2;
+            v.animalsHunted = (v.animalsHunted || 0) + 1;
+            state.animals = state.animals.filter((x) => x.id !== fish.id);
+            v.desireLabel = 'Pescou um peixe! Assar na fogueira';
+            addThought(v, `Pesquei um ${fish.name} (+${fish.tier * 2} renome)!`, state.day);
+            addFloat(state, v.x, v.y, `Pescou ${fish.name}!`, '#7fd8ff', 42);
+            return;
+          } else {
+            state.huntStats.failuresRoll += 1;
+            addThought(v, `O peixe escapou da minha linha (d20: ${roll.die}).`, state.day);
+          }
+        }
+      }
+      // Hunt land prey (rabbits / elk)
+      const prey = (state.animals || [])
+        .filter((a) => !a.isAquatic && a.hiddenTimer <= 0)
+        .sort((a, b) => Math.hypot(a.x - v.x, a.y - v.y) - Math.hypot(b.x - v.x, b.y - v.y))[0];
+      state.huntStats.attempts += 1;
+      if (prey) {
+        const path = findPath(state, v.x, v.y, Math.round(prey.x), Math.round(prey.y));
+        if (path.length > 0 || Math.hypot(prey.x - v.x, prey.y - v.y) < 1.8) {
+          v.huntingAnimalId = prey.id;
+          v.path = path;
+          v.desireLabel = `Caçar ${prey.name}`;
+          v.activityLabel = `Caçando ${prey.name}`;
+          v.thoughtIcon = 'sword';
+          v.thoughtIconTimer = 3.5;
+          return;
+        }
+      }
+      state.huntStats.failuresNoPrey += 1;
+      addThought(v, `Procurei caça pela floresta, mas não achei nenhuma presa...`, state.day);
+    }
+
+    v.desireLabel =
+      v.hunger > 55 ? 'Comer uma refeição' : v.energy < 42 ? 'Descansar' : 'Curar ferimentos';
     const camps = getOpenBuildings(state, (def, b) => def.category === 'camp' && b.fee <= v.gold * 1.1);
     if (camps.length > 0) {
       let chosenCamp: BuildingInstance | undefined;
-      if (party?.campBuildingId) {
+      if (v.hunger > 55) {
+        chosenCamp =
+          camps.find((c) => BUILDINGS[c.defId]?.servesMeal && c.defId === 'estalagem') ||
+          camps.find((c) => c.defId === 'taberna') ||
+          camps.find((c) => c.defId === 'cozinha') ||
+          pick(camps);
+      } else if (party?.campBuildingId) {
         chosenCamp = camps.find((c) => c.id === party.campBuildingId);
       }
       if (!chosenCamp) {
         chosenCamp =
-          v.hunger > 60
-            ? camps.find((c) => c.defId === 'taberna') ||
-              camps.find((c) => c.defId === 'cozinha') ||
-              pick(camps)
-            : v.hp < v.maxHp * 0.55
-            ? camps.find((c) => c.defId === 'tenda') || pick(camps)
+          v.hp < v.maxHp * 0.55
+            ? camps.find((c) => c.defId === 'estalagem' || c.defId === 'tenda') || pick(camps)
             : v.mood < 68
             ? camps.find((c) => c.defId === 'taberna') || pick(camps)
             : pick(camps);
@@ -1694,6 +2279,7 @@ function chooseNextAction(state: GameState, v: Visitor) {
       if (def.shopKind === 'weapon') return v.weaponLevel < 3;
       if (def.shopKind === 'armor') return v.armorLevel < 3;
       if (def.shopKind === 'mount') return v.mountLevel < 4 && v.tier !== 'Aprendiz';
+      if (def.shopKind === 'relics') return !v.hasFishingRod || (v.statGear || []).length < 3;
       return false;
     });
     if (shops.length > 0) {
@@ -1757,7 +2343,24 @@ function chooseNextAction(state: GameState, v: Visitor) {
     return;
   }
 
-  // 5. Training (prefer matching class or apprentice training)
+  // 4d. Friendly/Wagered Duel if allowed by park rules!
+  if (state.parkRules?.allowDuels && !v.inBoat && v.hp >= v.maxHp * 0.7 && v.energy >= 40 && Math.random() < 0.14) {
+    const rival = state.visitors.find(
+      (o) =>
+        o.alive &&
+        !o.inBoat &&
+        o.id !== v.id &&
+        o.state === 'WANDERING' &&
+        o.hp >= o.maxHp * 0.65 &&
+        Math.hypot(o.x - v.x, o.y - v.y) < 3.4
+    );
+    if (rival) {
+      resolveDuel(state, v, rival);
+      return;
+    }
+  }
+
+  // 5. Training (prefer matching class or attribute training)
   if (Math.random() < (v.tier === 'Aprendiz' ? 0.5 : 0.28)) {
     const trainings = getOpenBuildings(state, (def, b) => def.category === 'training' && b.fee <= v.gold);
     if (trainings.length > 0) {
@@ -1886,7 +2489,11 @@ function chargeVisitor(state: GameState, v: Visitor, b: BuildingInstance, amount
   return true;
 }
 
-function levelUpIfReady(state: GameState, v: Visitor, trainingKind?: 'combat' | 'arcane' | 'ranged' | 'alchemy') {
+function levelUpIfReady(
+  state: GameState,
+  v: Visitor,
+  trainingKind?: 'combat' | 'arcane' | 'ranged' | 'alchemy' | 'attribute'
+) {
   while (v.xp >= v.xpToNext && v.level < 20) {
     v.xp -= v.xpToNext;
     v.level += 1;
@@ -1955,12 +2562,40 @@ export function resurrectVisitor(state: GameState, visitorId: string, templeId: 
   }
 
   const cost = def.resurrectCost;
-  if (!canAfford(state.resources, cost)) {
-    sound.error();
-    return { ok: false, message: 'Recursos insuficientes no parque para o ritual.' };
+  const goldCost = cost.gold || 0;
+  // Paid by the fallen adventurer first, then party members; shortfall becomes DEBT owed to the park!
+  let remaining = goldCost;
+  const selfPay = Math.min(v.gold, remaining);
+  v.gold -= selfPay;
+  remaining -= selfPay;
+  let paidToPark = selfPay;
+
+  if (remaining > 0 && v.partyId) {
+    const partyMembers = state.visitors.filter(
+      (m) => m.alive && m.partyId === v.partyId && m.id !== v.id && m.gold > 0
+    );
+    for (const m of partyMembers) {
+      if (remaining <= 0) break;
+      const contrib = Math.min(m.gold, remaining);
+      m.gold -= contrib;
+      remaining -= contrib;
+      paidToPark += contrib;
+      addThought(m, `Ajudei a pagar ${contrib}o para reviver ${v.name}.`, state.day);
+    }
   }
 
-  deductResources(state.resources, cost);
+  if (paidToPark > 0) {
+    state.resources.gold += paidToPark;
+    state.totalRevenue += paidToPark;
+    temple.totalRevenue += paidToPark;
+  }
+
+  let debtNote = '';
+  if (remaining > 0) {
+    v.debtGold = (v.debtGold || 0) + remaining;
+    debtNote = ` (dívida: ${v.debtGold}o)`;
+  }
+
   v.alive = true;
   v.resurrectionCount += 1;
   state.totalResurrections += 1;
@@ -2001,21 +2636,21 @@ export function resurrectVisitor(state: GameState, visitorId: string, templeId: 
 
   addThought(
     v,
-    `Retornei da morte no ${def.name} (${v.resurrectionCount}ª ressurreição)${cursedNote}.`,
+    `Retornei da morte no ${def.name} (${v.resurrectionCount}ª ressurreição)${cursedNote}${debtNote}.`,
     state.day
   );
   addLog(
     state,
     'resurrect',
-    `${v.name} foi ressuscitado no ${def.name} (${v.resurrectionCount}×)${cursedNote}!`,
+    `${v.name} foi ressuscitado no ${def.name} (${v.resurrectionCount}×)${cursedNote}${debtNote}!`,
     v.id,
     'visitor'
   );
-  addFloat(state, temple.x, temple.y, `Ressuscitado!`, '#9fe6ff', 48);
+  addFloat(state, temple.x, temple.y, remaining > 0 ? `Revivido (dívida ${remaining}o)` : `Ressuscitado!`, '#9fe6ff', 48);
   spawnParticles(state, temple.x, temple.y, 'sparkle', 14, '#7fd8ff');
   sound.resurrect();
   recalculateParkPrestige(state);
-  return { ok: true, message: `${v.name} voltou à vida no ${def.name}${cursedNote}.` };
+  return { ok: true, message: `${v.name} voltou à vida no ${def.name}${cursedNote}${debtNote}.` };
 }
 
 function resolveDungeonRaid(state: GameState, dungeon: BuildingInstance, raiders: Visitor[]) {
@@ -2024,9 +2659,20 @@ function resolveDungeonRaid(state: GameState, dungeon: BuildingInstance, raiders
   if (aliveRaiders.length === 0) return;
 
   dungeon.raidFlash = 1.6;
-  const floors = def.floors || 2;
-  const boss = def.bossName || 'Chefe Sombrio';
+  const dStats = getDungeonEffectiveStats(dungeon);
+  const floors = dStats.floors;
+  const boss = `${def.bossName || 'Chefe Sombrio'}${dStats.bossLevelBonus > 0 ? ` Nv.${dStats.bossLevel}` : ''}`;
   const diff = DIFFICULTIES[state.difficulty];
+
+  // Trap check (d20 + Destreza / Sabedoria) for each raider
+  for (const r of aliveRaiders) {
+    const trapAttr: AttributeKey = getVisitorAttrMod(r, 'destreza') >= getVisitorAttrMod(r, 'sabedoria') ? 'destreza' : 'sabedoria';
+    const trapRoll = recordDiceRoll(state, r, `Armadilha em ${def.shortName}`, trapAttr, dStats.trapDc, aliveRaiders.length >= 2 ? 1 : 0, aliveRaiders.length >= 2);
+    if (!trapRoll.success) {
+      const trapDmg = Math.max(4, Math.round((8 + floors * 2 + dStats.trapLevel * 3) * diff.lethalityMult));
+      r.hp = Math.max(4, r.hp - trapDmg);
+    }
+  }
 
   // Calculate combined power with class synergy bonus!
   const roles = new Set(aliveRaiders.map((r) => CLASS_INFO[r.advClass].role));
@@ -2038,10 +2684,21 @@ function resolveDungeonRaid(state: GameState, dungeon: BuildingInstance, raiders
 
   const avgPower =
     (aliveRaiders.reduce((s, r) => s + getVisitorPower(r), 0) / aliveRaiders.length) * synergyMult;
-  const challengeRating = (def.recommendedMinLevel || 1) * 21 + floors * 18;
+  const challengeRating = dStats.bossLevel * 20 + floors * 16 + dStats.bossLevelBonus * 14;
   const successRatio = avgPower / Math.max(20, challengeRating);
-  const winChance = clamp(0.18 + (successRatio - 0.58) * 0.76, 0.08, 0.92);
-  const won = Math.random() < winChance;
+  const dc = clamp(Math.round(12 + (challengeRating / Math.max(18, avgPower) - 0.9) * 5), 7, 22);
+  let wins = 0;
+  for (const r of aliveRaiders) {
+    const atkAttr: AttributeKey =
+      r.advClass === 'Mago' || r.advClass === 'Bruxo'
+        ? 'inteligencia'
+        : r.advClass === 'Atirador' || r.advClass === 'Ladrão'
+        ? 'destreza'
+        : 'forca';
+    const roll = recordDiceRoll(state, r, `Chefe ${def.shortName}`, atkAttr, dc, aliveRaiders.length >= 2 ? 2 : 0, aliveRaiders.length >= 2);
+    if (roll.success) wins += 1;
+  }
+  const won = wins >= Math.ceil(aliveRaiders.length / 2);
 
   // Check if mixed band raid for nice chronicle note
   const distinctParties = new Set(aliveRaiders.map((r) => r.partyId || r.id));
@@ -2053,13 +2710,13 @@ function resolveDungeonRaid(state: GameState, dungeon: BuildingInstance, raiders
   if (won) {
     dungeon.clears += 1;
     state.totalDungeonsCleared += 1;
-    const essence = def.essenceDrop || 1;
+    const essence = dStats.essenceDrop;
     state.resources.essence += essence;
     addFloat(state, dungeon.x, dungeon.y, `Vitória! +${essence} Ess.`, '#9bf07f', 50);
     spawnParticles(state, dungeon.x, dungeon.y, 'sparkle', 14, def.accentColor);
     sound.victory();
 
-    const perReward = randRange(def.rewardGoldMin || 40, def.rewardGoldMax || 80);
+    const perReward = randRange(dStats.rewardMin, dStats.rewardMax);
     for (const r of aliveRaiders) {
       const dmgPct = clamp(randRange(0.24, 0.52) * (1 / Math.max(0.55, successRatio)) * diff.lethalityMult, 0.12, 0.82);
       r.hp = Math.max(5, Math.round(r.hp - r.maxHp * dmgPct));
@@ -2068,9 +2725,10 @@ function resolveDungeonRaid(state: GameState, dungeon: BuildingInstance, raiders
         r.hp = Math.min(r.maxHp, r.hp + Math.round(r.maxHp * 0.3));
       }
       const loot = Math.round(perReward * (1 + Math.random() * 0.25));
-      r.gold += loot;
-      r.xp += def.xpReward || 60;
-      r.prestige += def.prestigeReward || 10;
+      grantVisitorGold(state, r, loot, def.name);
+      r.xp += Math.round((def.xpReward || 60) * (1 + dStats.extraFloors * 0.15 + dStats.bossLevelBonus * 0.2));
+      r.prestige += (def.prestigeReward || 10) + dStats.bossLevelBonus * 4 + dStats.extraFloors * 2;
+      r.renown = (r.renown || 0) + 2 + Math.floor(dStats.bossLevelBonus / 2);
       r.dungeonsCleared += 1;
       r.energy = clamp(r.energy - randRange(16, 28), 10, 100);
       r.hunger = clamp(r.hunger + randRange(12, 22), 0, 100);
@@ -2142,6 +2800,167 @@ function resolveDungeonRaid(state: GameState, dungeon: BuildingInstance, raiders
   dungeon.occupantIds = dungeon.occupantIds.filter((id) => !raiders.some((r) => r.id === id));
 }
 
+function resolveDuel(state: GameState, a: Visitor, b: Visitor) {
+  if (!state.parkRules?.allowDuels || !a.alive || !b.alive || a.id === b.id) return;
+  if (!state.huntStats) state.huntStats = getDefaultHuntStats();
+
+  const tax = Math.max(0, Math.round(state.parkRules.duelTaxGold || 0));
+  if (tax > 0) {
+    const aPay = Math.min(a.gold, Math.ceil(tax / 2));
+    const bPay = Math.min(b.gold, Math.floor(tax / 2));
+    a.gold -= aPay;
+    b.gold -= bPay;
+    const collected = aPay + bPay;
+    if (collected > 0) {
+      state.resources.gold += collected;
+      state.totalRevenue += collected;
+      state.huntStats.duelTaxCollected = (state.huntStats.duelTaxCollected || 0) + collected;
+    }
+  }
+  state.huntStats.duelsHeld = (state.huntStats.duelsHeld || 0) + 1;
+
+  const attrFor = (v: Visitor): AttributeKey =>
+    v.advClass === 'Mago' || v.advClass === 'Bruxo'
+      ? 'inteligencia'
+      : v.advClass === 'Atirador' || v.advClass === 'Ladrão' || v.advClass === 'Caçador'
+      ? 'destreza'
+      : 'forca';
+
+  const aAttr = attrFor(a);
+  const bAttr = attrFor(b);
+  const aRoll = recordDiceRoll(state, a, `Duelo vs ${b.name}`, aAttr, 12 + Math.floor(b.level / 2));
+  const bRoll = recordDiceRoll(state, b, `Duelo vs ${a.name}`, bAttr, 12 + Math.floor(a.level / 2));
+  const aScore = aRoll.total + getVisitorPower(a) * 0.08;
+  const bScore = bRoll.total + getVisitorPower(b) * 0.08;
+
+  const winner = aScore >= bScore ? a : b;
+  const loser = winner.id === a.id ? b : a;
+
+  winner.duelsWon = (winner.duelsWon || 0) + 1;
+  loser.duelsLost = (loser.duelsLost || 0) + 1;
+  winner.xp += 28;
+  loser.xp += 14;
+  winner.renown = (winner.renown || 0) + 2;
+  winner.prestige += 5;
+  winner.mood = clamp(winner.mood + 14, 0, 100);
+  loser.mood = clamp(loser.mood - 6, 0, 100);
+  winner.energy = clamp(winner.energy - 10, 5, 100);
+  loser.energy = clamp(loser.energy - 14, 5, 100);
+  loser.hp = Math.max(8, Math.round(loser.hp - loser.maxHp * 0.16));
+
+  let betNote = '';
+  if (state.parkRules.allowDuelBets) {
+    const goldWager = Math.min(25, loser.gold);
+    if (goldWager > 0) {
+      loser.gold -= goldWager;
+      grantVisitorGold(state, winner, goldWager, `Aposta de duelo`);
+      betNote = ` (+${goldWager}o de aposta)`;
+    }
+    if ((loser.statGear || []).length > 0 && Math.random() < 0.28) {
+      const idx = Math.floor(Math.random() * loser.statGear.length);
+      const [betItem] = loser.statGear.splice(idx, 1);
+      if (!winner.statGear) winner.statGear = [];
+      if (!winner.statGear.some((g) => g.id === betItem.id)) {
+        winner.statGear.push(betItem);
+        betNote += ` + [${betItem.name}]`;
+      }
+    }
+  }
+
+  addThought(winner, `Venci um duelo contra ${loser.name}${betNote}!`, state.day);
+  addThought(loser, `Perdi um duelo contra ${winner.name}. Vou treinar mais!`, state.day);
+  addLog(
+    state,
+    'info',
+    `Duelo: ${winner.name} venceu ${loser.name}${betNote}${tax > 0 ? ` (taxa parque: ${tax}o)` : ''}.`,
+    winner.id,
+    'visitor'
+  );
+  addFloat(state, winner.x, winner.y, `Venceu Duelo!`, '#f4d36e', 44);
+  spawnParticles(state, winner.x, winner.y, 'sparkle', 6, '#f5d061');
+  levelUpIfReady(state, winner);
+  winner.activityTimer = 1.4;
+  loser.activityTimer = 1.4;
+}
+
+function resolveAnimalHunt(state: GameState, hunter: Visitor, animal: WildAnimal) {
+  if (!state.huntStats) state.huntStats = getDefaultHuntStats();
+  hunter.huntingAnimalId = null;
+  if (!Array.isArray(state.animals)) return;
+  const stillExists = state.animals.find((x) => x.id === animal.id);
+  if (!stillExists) {
+    state.huntStats.failuresNoPrey += 1;
+    addThought(hunter, `A presa fugiu antes que eu chegasse...`, state.day);
+    return;
+  }
+
+  // Group bonus! Allies nearby make hunting much easier
+  const helpers = state.visitors.filter(
+    (o) =>
+      o.alive &&
+      !o.inBoat &&
+      o.id !== hunter.id &&
+      (o.partyId && o.partyId === hunter.partyId
+        ? Math.hypot(o.x - animal.x, o.y - animal.y) < 5.2
+        : Math.hypot(o.x - animal.x, o.y - animal.y) < 3.0)
+  );
+  const isGroup = helpers.length > 0;
+  const classBonus = hunter.advClass === 'Caçador' ? 3 : hunter.advClass === 'Atirador' ? 2 : 0;
+  const groupBonus = Math.min(6, helpers.length * 2);
+  const dc = (animal.kind === 'coelho' ? 11 : 13) + (animal.tier - 1) * 2;
+  const roll = recordDiceRoll(
+    state,
+    hunter,
+    `Caçar ${animal.name}`,
+    'destreza',
+    dc,
+    classBonus + groupBonus,
+    isGroup
+  );
+
+  if (roll.success) {
+    state.huntStats.successes += 1;
+    const meatGain = (animal.kind === 'alce' ? 2 : 1) + (animal.tier >= 3 ? 1 : 0);
+    const renownGain = (animal.kind === 'alce' ? 4 : 2) + animal.renown + animal.tier * 2;
+    const goldDrop = animal.tier >= 2 ? animal.tier * 12 + animal.renown * 3 : 0;
+    hunter.rawMeat = (hunter.rawMeat || 0) + meatGain;
+    hunter.animalsHunted = (hunter.animalsHunted || 0) + 1;
+    hunter.renown = (hunter.renown || 0) + renownGain;
+    hunter.prestige += renownGain;
+    hunter.xp += 18 + animal.tier * 12;
+    hunter.mood = clamp(hunter.mood + 12, 0, 100);
+    if (goldDrop > 0) {
+      grantVisitorGold(state, hunter, goldDrop, `Troféu de ${animal.name}`);
+    }
+    state.animals = state.animals.filter((x) => x.id !== animal.id);
+    addFloat(state, hunter.x, hunter.y, `Caçou ${animal.name}! +${meatGain}🍖`, '#9bf07f', 44);
+    spawnParticles(state, animal.x, animal.y, 'sparkle', 6, '#f4c95d');
+    if (animal.tier >= 2) {
+      addLog(
+        state,
+        'victory',
+        `${hunter.name} abateu o lendário ${animal.name} (+${renownGain} renome${goldDrop > 0 ? `, +${goldDrop}o` : ''})!`,
+        hunter.id,
+        'visitor'
+      );
+    }
+    addThought(
+      hunter,
+      `Abati ${animal.name}${isGroup ? ' em grupo' : ''} (${ATTR_SHORT.destreza} d20:${roll.die}). Preciso de uma fogueira!`,
+      state.day
+    );
+    hunter.desireLabel = 'Assar carne na fogueira';
+    levelUpIfReady(state, hunter);
+  } else {
+    state.huntStats.failuresRoll += 1;
+    animal.hiddenTimer = randRange(5, 9);
+    animal.fleeCooldown = 4.0;
+    addFloat(state, animal.x, animal.y, `Escapou!`, '#f0945b', 38);
+    addThought(hunter, `${animal.name} foi ágil demais e se escondeu (d20:${roll.die} < ${dc}).`, state.day);
+  }
+  hunter.activityTimer = 1.0;
+}
+
 function finishBuildingVisit(state: GameState, v: Visitor, b: BuildingInstance) {
   const def = BUILDINGS[b.defId];
   if (!def) return;
@@ -2154,19 +2973,21 @@ function finishBuildingVisit(state: GameState, v: Visitor, b: BuildingInstance) 
     const wage = b.woodWage ?? def.defaultWoodWage ?? 14;
     if (state.resources.gold >= wage) {
       state.resources.gold -= wage;
-      v.gold += wage;
+      grantVisitorGold(state, v, wage, def.shortName);
       state.resources.materials += def.woodYield;
       b.woodGathered = (b.woodGathered || 0) + def.woodYield;
-      b.totalRevenue -= wage; // track payout cost clearly
+      b.totalWagesPaid = (b.totalWagesPaid || 0) + wage;
       addFloat(state, b.x, b.y, `+${def.woodYield} Mat.`, '#9bf07f', 42);
       addThought(v, `Vendi madeira em ${def.shortName} e recebi ${wage}o!`, state.day);
       // Weak monsters lurking in bosque/floresta may ambush the gatherer!
       if (def.woodDanger && Math.random() < def.woodDanger) {
         const diff = DIFFICULTIES[state.difficulty];
-        const dmg = Math.round(randRange(6, 16) * diff.lethalityMult);
+        const evade = recordDiceRoll(state, v, `Emboscada em ${def.shortName}`, 'destreza', 11);
+        const rawDmg = Math.round(randRange(6, 16) * diff.lethalityMult);
+        const dmg = evade.success ? Math.max(2, Math.round(rawDmg * 0.4)) : rawDmg;
         v.hp = Math.max(8, v.hp - dmg);
         v.xp += 22;
-        addFloat(state, b.x, b.y, `Emboscada! -${dmg} HP`, '#f0945b', 50);
+        addFloat(state, b.x, b.y, evade.success ? `Esquivou! -${dmg} HP` : `Emboscada! -${dmg} HP`, '#f0945b', 50);
         addThought(v, `Um monstro fraco me atacou no ${def.shortName}!`, state.day);
         levelUpIfReady(state, v);
       } else {
@@ -2180,7 +3001,19 @@ function finishBuildingVisit(state: GameState, v: Visitor, b: BuildingInstance) 
     if (def.id === 'fogueira') {
       v.energy = clamp(v.energy + 36, 0, 100);
       v.hp = clamp(v.hp + v.maxHp * 0.28, 0, v.maxHp);
-      v.hunger = clamp(v.hunger - 22, 0, 100);
+      if ((v.rawMeat || 0) > 0) {
+        const cooked = v.rawMeat;
+        v.rawMeat = 0;
+        v.cookedMeals = (v.cookedMeals || 0) + cooked;
+        addFloat(state, b.x, b.y, `Assou ${cooked} refeição!`, '#ffb366', 48);
+        addThought(v, `Assei ${cooked} carne(s) de caça na fogueira!`, state.day);
+      }
+      if ((v.cookedMeals || 0) > 0 && v.hunger > 30) {
+        v.cookedMeals -= 1;
+        v.hunger = clamp(v.hunger - 62, 0, 100);
+      } else {
+        v.hunger = clamp(v.hunger - 22, 0, 100);
+      }
       v.mood = clamp(v.mood + 14, 0, 100);
       addThought(v, 'Boa fogueira e prosa com o bando!', state.day);
     } else if (def.id === 'tenda') {
@@ -2188,25 +3021,34 @@ function finishBuildingVisit(state: GameState, v: Visitor, b: BuildingInstance) 
       v.hp = v.maxHp;
       v.mood = clamp(v.mood + 16, 0, 100);
       addThought(v, 'Sono reparador na tenda. Pronto para outra aventura.', state.day);
+    } else if (def.id === 'estalagem') {
+      v.energy = 100;
+      v.hunger = 0;
+      v.hp = v.maxHp;
+      v.mood = clamp(v.mood + 26, 0, 100);
+      addFloat(state, b.x, b.y, 'Refeição & Sono!', '#ffd066', 44);
+      addThought(v, 'Banquete quente e cama macia na Estalagem!', state.day);
     } else if (def.id === 'taberna') {
       v.energy = clamp(v.energy + 48, 0, 100);
-      v.hunger = clamp(v.hunger - 55, 0, 100);
+      v.hunger = clamp(v.hunger - 68, 0, 100);
       v.hp = clamp(v.hp + v.maxHp * 0.35, 0, v.maxHp);
       v.mood = clamp(v.mood + 26, 0, 100);
-      addFloat(state, b.x, b.y, 'Caneca! +Ânimo', '#ffd066', 44);
+      addFloat(state, b.x, b.y, 'Caneca & Prato!', '#ffd066', 44);
       if (v.gold < 110 && Math.random() < 0.65) {
         addThought(v, 'Bebi uma caneca dourada na Taberna e aceitei um contrato no mural!', state.day);
         sendVisitorOnQuest(state, v);
         return;
       } else if (Math.random() < 0.45) {
-        const bounty = Math.round(randRange(30, 65) + v.level * 6);
-        v.gold += bounty;
+        const chaCheck = recordDiceRoll(state, v, 'Negociar contrato na Taberna', 'carisma', 11);
+        const bountyBase = Math.round(randRange(30, 65) + v.level * 6);
+        const bounty = chaCheck.success ? Math.round(bountyBase * 1.35) : bountyBase;
+        grantVisitorGold(state, v, bounty, 'Contrato da Taberna');
         v.xp += 18;
         levelUpIfReady(state, v);
         addFloat(state, b.x, b.y, `Contrato +${bounty}o`, '#ffe082', 54);
-        addThought(v, `Cumpri um bico do mural da Taberna e ganhei ${bounty}o entre uma bebida e outra!`, state.day);
+        addThought(v, `Cumpri um bico do mural da Taberna e ganhei ${bounty}o!`, state.day);
       } else {
-        addThought(v, 'Cerveja amanteigada e boas histórias no Barril Dourado!', state.day);
+        addThought(v, 'Cerveja amanteigada, refeição e boas histórias no Barril Dourado!', state.day);
       }
     } else {
       v.hunger = 0;
@@ -2216,9 +3058,20 @@ function finishBuildingVisit(state: GameState, v: Visitor, b: BuildingInstance) 
       addThought(v, 'O ensopado da cozinha de campanha está impecável!', state.day);
     }
   } else if (def.isBoatDock) {
+    // Sell a fishing rod if visitor lacks one and can afford it
+    if (!v.hasFishingRod && v.gold >= 22) {
+      v.gold -= 22;
+      v.hasFishingRod = true;
+      b.totalRevenue += 22;
+      state.resources.gold += 22;
+      state.totalRevenue += 22;
+      addFloat(state, b.x, b.y, '+Vara de Pesca', '#7fd8ff', 48);
+      addThought(v, 'Comprei uma vara de pesca no Cais!', state.day);
+    }
     const waterAdj = getAdjacentWaterTile(state, b.x, b.y);
     if (waterAdj) {
       v.inBoat = true;
+      v.boatReturning = false;
       v.boatTimer = randRange(18, 28);
       v.x = waterAdj.x;
       v.y = waterAdj.y;
@@ -2226,6 +3079,7 @@ function finishBuildingVisit(state: GameState, v: Visitor, b: BuildingInstance) 
       v.state = 'WANDERING';
       v.activityTimer = 0.2;
       v.activityLabel = 'Navegando de barco';
+      v.desireLabel = 'Navegar pelas águas';
       v.mood = clamp(v.mood + 16, 0, 100);
       addThought(v, 'Aluguei um barco para explorar as águas do parque!', state.day);
       return;
@@ -2251,14 +3105,55 @@ function finishBuildingVisit(state: GameState, v: Visitor, b: BuildingInstance) 
       v.mountName = MOUNT_NAMES[v.mountLevel];
       v.prestige += 12;
       addThought(v, `Agora cavalgo com um ${v.mountName}!`, state.day);
+    } else if (def.shopKind === 'relics') {
+      if (!v.hasFishingRod && Math.random() < 0.55) {
+        v.hasFishingRod = true;
+        addFloat(state, b.x, b.y, '+Vara de Pesca', '#7fd8ff', 44);
+        addThought(v, 'Comprei uma vara de pesca na Loja de Relíquias!', state.day);
+      } else {
+        const ownedNames = new Set((v.statGear || []).map((g) => g.name));
+        const candidates = STAT_GEAR_POOL.filter((g) => !ownedNames.has(g.name));
+        if (candidates.length > 0) {
+          const item = pick(candidates);
+          if (!v.statGear) v.statGear = [];
+          v.statGear.push({ id: uid('gear'), ...item });
+          if (item.attribute === 'constituicao') {
+            v.maxHp += item.bonus * 5;
+            v.hp += item.bonus * 5;
+          }
+          addFloat(state, b.x, b.y, `+${item.name}`, '#d8a6ff', 46);
+          addThought(v, `Equipei ${item.name} (+${item.bonus} ${ATTR_SHORT[item.attribute]})!`, state.day);
+        }
+      }
     }
     v.mood = clamp(v.mood + 10, 0, 100);
   } else if (def.category === 'training') {
-    const match = def.trainingKind === CLASS_INFO[v.advClass].preferredTraining;
-    v.xp += match ? 56 : 36;
+    if (def.trainingKind === 'attribute' && def.trainingAttribute) {
+      const attr = def.trainingAttribute;
+      const curVal = v.attributes?.[attr] ?? 10;
+      const dc = clamp(9 + Math.floor((curVal - 8) * 0.7), 8, 18);
+      const roll = recordDiceRoll(state, v, `Treinar ${ATTR_SHORT[attr]}`, attr, dc);
+      if (roll.success && curVal < 22) {
+        if (!v.attributes) v.attributes = rollAttributes3d6();
+        v.attributes[attr] = curVal + 1;
+        if (attr === 'constituicao') {
+          v.maxHp += 8;
+          v.hp = Math.min(v.maxHp, v.hp + 8);
+        }
+        addFloat(state, b.x, b.y, `+1 ${ATTR_SHORT[attr]}!`, '#8ee08a', 46);
+        addThought(v, `Meu treino elevou ${ATTR_SHORT[attr]} para ${v.attributes[attr]}!`, state.day);
+        spawnParticles(state, b.x, b.y, 'sparkle', 6, def.accentColor);
+      } else {
+        addThought(v, `Pratiquei ${ATTR_SHORT[attr]} em ${def.shortName} (d20:${roll.die}).`, state.day);
+      }
+      v.xp += 34;
+    } else {
+      const match = def.trainingKind === CLASS_INFO[v.advClass].preferredTraining;
+      v.xp += match ? 56 : 36;
+      addThought(v, `Treino proveitoso em ${def.name}.`, state.day);
+    }
     v.energy = clamp(v.energy - 14, 10, 100);
     v.mood = clamp(v.mood + 9, 0, 100);
-    addThought(v, `Treino proveitoso em ${def.name}.`, state.day);
     levelUpIfReady(state, v, def.trainingKind);
   } else if (def.category === 'temple') {
     if (def.removesCurse && v.curses.length > 0) {
@@ -2341,7 +3236,10 @@ export function stepSimulation(state: GameState, rawDt: number) {
   state.timeElapsed += dt;
   state.dayProgress += dt / DAY_DURATION_SEC;
 
-  // Ambient particles & passive production (mines, gem mines, arcane channelers)
+  // Update wild animals (agility, hiding, aging renown)
+  updateWildAnimals(state, dt);
+
+  // Ambient particles & passive production (mines, gem mines, arcane channelers, wildlife breeders)
   for (const b of state.buildings) {
     if (b.raidFlash > 0) b.raidFlash = Math.max(0, b.raidFlash - dt);
     if (!state.tiles[b.y]?.[b.x]?.unlocked) continue;
@@ -2366,6 +3264,46 @@ export function stepSimulation(state: GameState, rawDt: number) {
         if (ess > 0) {
           state.resources.essence += ess;
           b.totalProducedEssence = (b.totalProducedEssence || 0) + ess;
+        }
+        if (bDef.wildlifeBreedKind === 'land') {
+          const landCount = (state.animals || []).filter((a) => !a.isAquatic).length;
+          if (landCount < 24) {
+            const adj = getAdjacentWalkable(state, b.x, b.y);
+            const spawned = spawnWildAnimalAt(
+              state,
+              Math.random() < 0.62 ? 'coelho' : 'alce',
+              adj.x + randRange(-0.2, 0.2),
+              adj.y + randRange(-0.2, 0.2),
+              b.id
+            );
+            if (spawned) {
+              b.totalSpawnedWildlife = (b.totalSpawnedWildlife || 0) + 1;
+              addFloat(state, b.x, b.y, `+${spawned.kind === 'coelho' ? 'Coelho' : 'Alce'}`, '#9bf07f', 44);
+            }
+          }
+        } else if (bDef.wildlifeBreedKind === 'fish') {
+          const fishCount = (state.animals || []).filter((a) => a.isAquatic).length;
+          if (fishCount < 20) {
+            // Find any water tile within 5 tiles of the hatchery
+            let waterSpot: { x: number; y: number } | null = getAdjacentWaterTile(state, b.x, b.y);
+            if (!waterSpot) {
+              for (let r = 2; r <= 5 && !waterSpot; r++) {
+                for (let dy = -r; dy <= r && !waterSpot; dy++) {
+                  for (let dx = -r; dx <= r && !waterSpot; dx++) {
+                    const wt = state.tiles[b.y + dy]?.[b.x + dx];
+                    if (wt && wt.unlocked && wt.terrain === 'water') waterSpot = { x: wt.x, y: wt.y };
+                  }
+                }
+              }
+            }
+            if (waterSpot) {
+              const spawned = spawnWildAnimalAt(state, 'peixe', waterSpot.x, waterSpot.y, b.id);
+              if (spawned) {
+                b.totalSpawnedWildlife = (b.totalSpawnedWildlife || 0) + 1;
+                addFloat(state, b.x, b.y, `+Peixe`, '#7fd8ff', 44);
+              }
+            }
+          }
         }
         const parts: string[] = [];
         if (g > 0) parts.push(`+${g}o`);
@@ -2395,13 +3333,20 @@ export function stepSimulation(state: GameState, rawDt: number) {
     state.dayProgress -= 1;
     state.day += 1;
     const diff = DIFFICULTIES[state.difficulty];
-    const upkeep = getDailyUpkeep(state);
-    state.resources.gold = Math.max(0, state.resources.gold - upkeep);
+    let totalUpkeep = 0;
+    for (const b of state.buildings) {
+      const def = BUILDINGS[b.defId];
+      if (!def || def.upkeepPerDay <= 0) continue;
+      const bUpkeep = Math.round(def.upkeepPerDay * diff.upkeepMult);
+      b.totalUpkeepPaid = (b.totalUpkeepPaid || 0) + bUpkeep;
+      totalUpkeep += bUpkeep;
+    }
+    state.resources.gold = Math.max(0, state.resources.gold - totalUpkeep);
     state.resources.materials += diff.materialGainPerDay;
     addLog(
       state,
       'info',
-      `Dia ${state.day}: +${diff.materialGainPerDay} materiais · manutenção -${upkeep} ouro.`
+      `Dia ${state.day}: +${diff.materialGainPerDay} materiais · manutenção -${totalUpkeep} ouro.`
     );
     // Expire old blessings
     for (const v of state.visitors) {
@@ -2417,13 +3362,15 @@ export function stepSimulation(state: GameState, rawDt: number) {
     state.nextVisitorTimer = randRange(10, 16);
   }
 
-  // Periodic Monster Event spawning
-  state.nextEventTimer -= dt;
-  if (state.nextEventTimer <= 0) {
-    if (!state.monsters.some((m) => m.isEvent)) {
-      triggerMonsterEvent(state);
-    } else {
-      state.nextEventTimer = 30;
+  // Periodic Monster Event spawning (respects pause toggle!)
+  if (!state.eventQueuePaused) {
+    state.nextEventTimer -= dt;
+    if (state.nextEventTimer <= 0) {
+      if (!state.monsters.some((m) => m.isEvent)) {
+        triggerMonsterEvent(state);
+      } else {
+        state.nextEventTimer = 30;
+      }
     }
   }
 
@@ -2552,7 +3499,7 @@ export function stepSimulation(state: GameState, rawDt: number) {
     }
   }
 
-  // Optional auto-resurrect by temples
+  // Optional auto-resurrect by temples (paid by adventurer/party; shortfall becomes debt)
   if (state.autoResurrect) {
     const fallen = state.visitors.find((v) => !v.alive);
     if (fallen) {
@@ -2560,10 +3507,7 @@ export function stepSimulation(state: GameState, rawDt: number) {
       if (temples.length > 0) {
         temples.sort((a, b) => (BUILDINGS[a.defId].resurrectCost?.gold || 999) - (BUILDINGS[b.defId].resurrectCost?.gold || 999));
         const cheapest = temples[0];
-        const cost = BUILDINGS[cheapest.defId].resurrectCost!;
-        if (canAfford(state.resources, cost)) {
-          resurrectVisitor(state, fallen.id, cheapest.id);
-        }
+        resurrectVisitor(state, fallen.id, cheapest.id);
       }
     }
   }
@@ -2573,9 +3517,25 @@ export function stepSimulation(state: GameState, rawDt: number) {
     if (!v.alive) continue;
     v.parkTime += dt;
     v.hunger = clamp(v.hunger + dt * 0.42, 0, 100);
+    // Eat carried cooked meal if hungry
+    if (v.hunger > 68 && (v.cookedMeals || 0) > 0) {
+      v.cookedMeals -= 1;
+      v.hunger = clamp(v.hunger - 60, 0, 100);
+      v.mood = clamp(v.mood + 10, 0, 100);
+      addThought(v, 'Comi uma refeição assada que carregava na mochila!', state.day);
+    }
     if (v.thoughtIconTimer > 0) {
       v.thoughtIconTimer -= dt;
       if (v.thoughtIconTimer <= 0) v.thoughtIcon = null;
+    }
+    // Keep RCT2-style desire label current
+    if (!v.inBoat && v.state === 'WANDERING' && !v.huntingMonsterId && !v.huntingAnimalId) {
+      if (v.hp < v.maxHp * 0.45) v.desireLabel = 'Curar ferimentos';
+      else if (v.hunger > 62) v.desireLabel = (v.rawMeat || 0) > 0 ? 'Assar carne na fogueira' : 'Comer uma refeição';
+      else if (v.energy < 38) v.desireLabel = 'Descansar';
+      else if ((v.debtGold || 0) > 0) v.desireLabel = `Pagar dívida (${v.debtGold}o)`;
+      else if (v.mood < 52) v.desireLabel = 'Beber na Taberna';
+      else if (!v.desireLabel) v.desireLabel = 'Explorar masmorras e caçar';
     }
 
     if (v.state === 'ON_QUEST') {
@@ -2583,7 +3543,7 @@ export function stepSimulation(state: GameState, rawDt: number) {
       if (v.questTimer <= 0) {
         const diff = DIFFICULTIES[state.difficulty];
         const earned = Math.round(randRange(110, 210) * (1 + v.level * 0.14) * diff.questRewardMult);
-        v.gold += earned;
+        grantVisitorGold(state, v, earned, 'Missão externa');
         v.questsCompleted += 1;
         v.xp += 35;
         v.mood = clamp(v.mood + 10, 0, 100);
@@ -2630,34 +3590,75 @@ export function stepSimulation(state: GameState, rawDt: number) {
       continue;
     }
 
-    // Sailing in a rented boat!
+    // Sailing in a rented boat! Must return to a harbor/boat dock (cais_barcos) to disembark.
     if (v.inBoat) {
       v.boatTimer = (v.boatTimer ?? 15) - dt;
       // Check skirmish with aquatic monsters!
       const aqua = state.monsters.find(
         (m) => m.isAquatic && m.respawnTimer <= 0 && Math.hypot(m.x - v.x, m.y - v.y) < 1.35
       );
-      if (aqua) {
+      if (aqua && isMonsterAppropriateForVisitor(v, aqua)) {
         resolveMonsterSkirmish(state, aqua, [v]);
         if (!v.alive) continue;
       }
-      if (v.boatTimer <= 0) {
-        const dockLand = getAdjacentWalkable(state, Math.round(v.x), Math.round(v.y));
-        v.inBoat = false;
-        v.x = dockLand.x;
-        v.y = dockLand.y;
+      if (v.boatTimer <= 0 && !v.boatReturning) {
+        v.boatReturning = true;
+        v.activityLabel = 'Retornando ao porto';
+        v.desireLabel = 'Devolver barco no porto';
         v.path = [];
-        v.state = 'WANDERING';
-        v.activityTimer = 0.8;
-        v.activityLabel = 'Desembarcou do barco';
-        continue;
+      }
+      if (v.boatReturning) {
+        const dockInfo = findNearestDockForBoat(state, v.x, v.y);
+        if (!dockInfo) {
+          // Fallback only if no harbor exists at all on the map
+          const dockLand = getAdjacentWalkable(state, Math.round(v.x), Math.round(v.y));
+          v.inBoat = false;
+          v.boatReturning = false;
+          v.x = dockLand.x;
+          v.y = dockLand.y;
+          v.path = [];
+          v.state = 'WANDERING';
+          v.activityTimer = 0.8;
+          v.activityLabel = 'Desembarcou do barco';
+          continue;
+        }
+        if (Math.hypot(dockInfo.waterTile.x - v.x, dockInfo.waterTile.y - v.y) < 0.78) {
+          const land = getAdjacentWalkable(state, dockInfo.dock.x, dockInfo.dock.y);
+          v.inBoat = false;
+          v.boatReturning = false;
+          v.x = land.x;
+          v.y = land.y;
+          v.path = [];
+          v.state = 'WANDERING';
+          v.activityTimer = 0.8;
+          v.activityLabel = 'Entregou o barco no porto';
+          addThought(v, `Entreguei o barco em ${BUILDINGS[dockInfo.dock.defId].shortName}.`, state.day);
+          continue;
+        }
+        if (v.path.length === 0) {
+          const wPath = findWaterPath(state, v.x, v.y, dockInfo.waterTile.x, dockInfo.waterTile.y);
+          if (wPath.length > 0) {
+            v.path = wPath;
+          } else {
+            // Water pool disconnected from dock; safely warp to dock tile only if impossible to sail
+            const land = getAdjacentWalkable(state, dockInfo.dock.x, dockInfo.dock.y);
+            v.inBoat = false;
+            v.boatReturning = false;
+            v.x = land.x;
+            v.y = land.y;
+            v.path = [];
+            v.state = 'WANDERING';
+            v.activityLabel = 'Retornou ao porto';
+            continue;
+          }
+        }
       }
       if (v.path.length > 0) {
         const next = v.path[0];
         const dx = next.x - v.x;
         const dy = next.y - v.y;
         const dist = Math.hypot(dx, dy);
-        const step = 0.42 * dt;
+        const step = (v.boatReturning ? 0.62 : 0.42) * dt;
         if (dist <= step) {
           v.x = next.x;
           v.y = next.y;
@@ -2668,7 +3669,7 @@ export function stepSimulation(state: GameState, rawDt: number) {
         }
         v.facing = dx - dy >= 0 ? 1 : -1;
         v.walkPhase += dt * 2.6;
-      } else {
+      } else if (!v.boatReturning) {
         const waterNeighbors: Array<{ x: number; y: number }> = [];
         const cx = Math.round(v.x);
         const cy = Math.round(v.y);
@@ -2755,10 +3756,19 @@ export function stepSimulation(state: GameState, rawDt: number) {
       v.facing = dx - dy >= 0 ? 1 : -1;
       v.walkPhase += dt * 4.8;
 
-      // Engage active land monster if passing close or hunting it!
+      // Engage active land monster if passing close and appropriate for level (or explicitly hunting it)
       if (v.state === 'WANDERING') {
+        if (v.huntingAnimalId) {
+          const prey = (state.animals || []).find((a) => a.id === v.huntingAnimalId && !a.isAquatic);
+          if (prey && Math.hypot(prey.x - v.x, prey.y - v.y) < 1.9) {
+            v.path = [];
+            resolveAnimalHunt(state, v, prey);
+            continue;
+          }
+        }
         const targetMon = state.monsters.find((m) => {
           if (m.isAquatic || m.respawnTimer > 0) return false;
+          if (v.huntingMonsterId !== m.id && !isMonsterAppropriateForVisitor(v, m)) return false;
           const mcx = (m.footprint || 1) === 2 ? m.x + 0.5 : m.x;
           const reach = (m.footprint || 1) === 2 ? 2.2 : 1.65;
           const d = Math.hypot(mcx - v.x, m.y - v.y);
@@ -2828,7 +3838,7 @@ export function stepSimulation(state: GameState, rawDt: number) {
             continue;
           }
           a.state = 'IN_BUILDING';
-          a.activityTimer = def.serviceDuration;
+          a.activityTimer = def.category === 'dungeon' ? getDungeonEffectiveStats(b).duration : def.serviceDuration;
           a.activityLabel = `Explorando ${def.name}`;
           if (!b.occupantIds.includes(a.id)) b.occupantIds.push(a.id);
           b.totalVisits += 1;
@@ -2859,7 +3869,7 @@ export function stepSimulation(state: GameState, rawDt: number) {
       b.occupantIds.push(v.id);
       b.totalVisits += 1;
       v.state = 'IN_BUILDING';
-      v.activityTimer = def.serviceDuration;
+      v.activityTimer = def.category === 'dungeon' ? getDungeonEffectiveStats(b).duration : def.serviceDuration;
       v.activityLabel =
         def.woodYield
           ? `Coletando lenha (${def.shortName})`
@@ -2875,6 +3885,20 @@ export function stepSimulation(state: GameState, rawDt: number) {
           ? `Orando em ${def.shortName}`
           : `Comprando em ${def.shortName}`;
     } else if (v.state === 'WANDERING') {
+      if (v.huntingAnimalId) {
+        const prey = (state.animals || []).find((a) => a.id === v.huntingAnimalId && !a.isAquatic);
+        if (prey) {
+          if (Math.hypot(prey.x - v.x, prey.y - v.y) < 2.3) {
+            resolveAnimalHunt(state, v, prey);
+          } else {
+            const p = findPath(state, v.x, v.y, Math.round(prey.x), Math.round(prey.y));
+            if (p.length > 0) v.path = p;
+            else v.huntingAnimalId = null;
+          }
+          continue;
+        }
+        v.huntingAnimalId = null;
+      }
       if (v.huntingMonsterId) {
         const mon = state.monsters.find((m) => m.id === v.huntingMonsterId && m.respawnTimer <= 0);
         if (mon) {
@@ -3134,8 +4158,12 @@ export function makeSnapshot(state: GameState): UISnapshot {
     unlockedDungeons: [...state.unlockedDungeons],
     buildings: state.buildings.map((b) => ({ ...b, occupantIds: [...b.occupantIds] })),
     monsters: state.monsters.map((m) => ({ ...m })),
+    animals: (state.animals || []).map((a) => ({ ...a })),
     visitors: state.visitors.map((v) => ({
       ...v,
+      attributes: v.attributes ? { ...v.attributes } : rollAttributes3d6(),
+      diceRolls: Array.isArray(v.diceRolls) ? [...v.diceRolls] : [],
+      statGear: Array.isArray(v.statGear) ? v.statGear.map((g) => ({ ...g })) : [],
       blessings: [...v.blessings],
       curses: [...v.curses],
       thoughts: [...v.thoughts],
@@ -3144,6 +4172,9 @@ export function makeSnapshot(state: GameState): UISnapshot {
     sectors: state.sectors.map((s) => ({ ...s, cost: { ...s.cost } })),
     logs: state.logs.slice(0, 50),
     activeEventLabel: state.activeEventLabel,
+    eventQueuePaused: !!state.eventQueuePaused,
+    parkRules: state.parkRules ? { ...state.parkRules } : getDefaultParkRules(),
+    huntStats: state.huntStats ? { ...state.huntStats } : getDefaultHuntStats(),
     dailyUpkeep: getDailyUpkeep(state),
     materialGainPerDay: DIFFICULTIES[state.difficulty].materialGainPerDay,
   };
@@ -3180,9 +4211,46 @@ export function loadSavedGame(): GameState | null {
     parsed.particles = [];
     if (!parsed.parkName) parsed.parkName = 'Cidadela dos Heróis';
     if (!parsed.monsters) parsed.monsters = [];
+    if (!Array.isArray(parsed.animals)) parsed.animals = [];
     if (parsed.nextEventTimer === undefined) parsed.nextEventTimer = 95;
     if (parsed.activeEventLabel === undefined) parsed.activeEventLabel = null;
+    if (parsed.eventQueuePaused === undefined) parsed.eventQueuePaused = false;
     if (!Array.isArray(parsed.eventQueue)) parsed.eventQueue = [];
+    if (!parsed.parkRules) parsed.parkRules = getDefaultParkRules();
+    if (!parsed.huntStats) parsed.huntStats = getDefaultHuntStats();
+    // Migrate buildings
+    for (const b of parsed.buildings) {
+      if (b.totalUpkeepPaid === undefined) b.totalUpkeepPaid = 0;
+      if (b.totalWagesPaid === undefined) b.totalWagesPaid = 0;
+      if (b.extraFloors === undefined) b.extraFloors = 0;
+      if (b.bossLevelBonus === undefined) b.bossLevelBonus = 0;
+      if (b.treasureLevel === undefined) b.treasureLevel = 0;
+      if (b.trapLevel === undefined) b.trapLevel = 0;
+    }
+    // Migrate visitors and rescue anyone stuck in water without a boat
+    for (const v of parsed.visitors || []) {
+      if (!v.attributes) v.attributes = rollAttributes3d6();
+      if (!Array.isArray(v.diceRolls)) v.diceRolls = [];
+      if (!Array.isArray(v.statGear)) v.statGear = [];
+      if (v.hasFishingRod === undefined) v.hasFishingRod = false;
+      if (v.rawMeat === undefined) v.rawMeat = 0;
+      if (v.cookedMeals === undefined) v.cookedMeals = 0;
+      if (v.debtGold === undefined) v.debtGold = 0;
+      if (v.renown === undefined) v.renown = 0;
+      if (v.animalsHunted === undefined) v.animalsHunted = 0;
+      if (v.duelsWon === undefined) v.duelsWon = 0;
+      if (v.duelsLost === undefined) v.duelsLost = 0;
+      if (v.boatReturning === undefined) v.boatReturning = false;
+      if (v.alive && !v.inBoat && v.state !== 'ON_QUEST' && v.state !== 'IN_BUILDING') {
+        const curTile = parsed.tiles[Math.round(v.y)]?.[Math.round(v.x)];
+        if (curTile && curTile.terrain === 'water' && !curTile.isBridge) {
+          const dry = getAdjacentWalkable(parsed, Math.round(v.x), Math.round(v.y));
+          v.x = dry.x;
+          v.y = dry.y;
+          v.path = [];
+        }
+      }
+    }
     ensureEventQueue(parsed);
     return parsed;
   } catch {
