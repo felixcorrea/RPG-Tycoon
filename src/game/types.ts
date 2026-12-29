@@ -143,6 +143,22 @@ export type Gender = 'Feminino' | 'Masculino' | 'Não-binário';
 
 export type DeityId = 'solaris' | 'sylvanis' | 'noctra' | 'fenix';
 
+export type FactionId = 'alvorecer' | 'sombra' | 'mata';
+
+export type SeasonId = 'primavera' | 'verao' | 'outono' | 'inverno';
+
+export type WeatherId = 'sol' | 'chuva' | 'neblina' | 'tempestade' | 'neve';
+
+export interface DailyHistoryEntry {
+  day: number;
+  gold: number;
+  revenue: number;
+  expenses: number;
+  profit: number;
+  prestige: number;
+  aliveCount: number;
+}
+
 export type TerrainType = 'grass' | 'water' | 'meadow' | 'dirt' | 'sand';
 
 export interface Resources {
@@ -454,6 +470,11 @@ export interface Visitor {
   duelsWon?: number;
   duelsLost?: number;
   renown?: number;
+  faction?: FactionId;
+  rivalId?: string | null;
+  rivalName?: string | null;
+  rivalWins?: number;
+  rivalLosses?: number;
   totalSpent: number;
   // Party
   partyId: string | null;
@@ -498,6 +519,7 @@ export interface Party {
   name: string;
   bannerColor: string;
   isLegendary: boolean;
+  faction?: FactionId;
   memberIds: string[];
   campBuildingId: string | null;
   plannedDungeonId: string | null;
@@ -602,6 +624,11 @@ export interface GameState {
   parkRules: ParkRules;
   huntStats: HuntStats;
   dailyUpkeepPaidDay: number;
+  season?: SeasonId;
+  weather?: WeatherId;
+  dailyRevenueAccum?: number;
+  dailyExpenseAccum?: number;
+  dailyHistory?: DailyHistoryEntry[];
   gatePos: { x: number; y: number };
   graveyardPos: { x: number; y: number };
 }
@@ -646,4 +673,7 @@ export interface UISnapshot {
   dailyUpkeep: number;
   materialGainPerDay: number;
   reputationBreakdown?: ReputationBreakdown;
+  season: SeasonId;
+  weather: WeatherId;
+  dailyHistory: DailyHistoryEntry[];
 }

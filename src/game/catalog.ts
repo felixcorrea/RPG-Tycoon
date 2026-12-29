@@ -6,10 +6,13 @@ import {
   Difficulty,
   DifficultyConfig,
   ExpansionSector,
+  FactionId,
   Gender,
   MonsterDef,
   MonsterKind,
   Race,
+  SeasonId,
+  WeatherId,
 } from './types';
 
 export const GRID_SIZE = 48;
@@ -45,6 +48,140 @@ export const ATTR_SHORT: Record<AttributeKey, string> = {
   inteligencia: 'INT',
   carisma: 'CAR',
   sabedoria: 'SAB',
+};
+
+export const FACTION_ORDER: FactionId[] = ['alvorecer', 'sombra', 'mata'];
+
+export interface FactionDef {
+  id: FactionId;
+  name: string;
+  shortName: string;
+  color: string;
+  badgeBg: string;
+  motto: string;
+  perkLabel: string;
+}
+
+export const FACTIONS: Record<FactionId, FactionDef> = {
+  alvorecer: {
+    id: 'alvorecer',
+    name: 'Ordem do Alvorecer',
+    shortName: 'Alvorecer',
+    color: '#eab308',
+    badgeBg: 'rgba(234, 179, 8, 0.22)',
+    motto: 'Honra, luz e glória nas masmorras.',
+    perkLabel: '+12% poder vs monstros/masmorras',
+  },
+  sombra: {
+    id: 'sombra',
+    name: 'Irmandade da Sombra',
+    shortName: 'Sombra',
+    color: '#a855f7',
+    badgeBg: 'rgba(168, 85, 247, 0.22)',
+    motto: 'Astúcia, duelos e ouro farto.',
+    perkLabel: '+2 em duelos e +15% ouro saqueado',
+  },
+  mata: {
+    id: 'mata',
+    name: 'Pacto da Mata',
+    shortName: 'Mata',
+    color: '#22c55e',
+    badgeBg: 'rgba(34, 197, 94, 0.22)',
+    motto: 'Caça, coleta e equilíbrio selvagem.',
+    perkLabel: '+2 caça/pesca e +20% madeira',
+  },
+};
+
+export const SEASON_ORDER: SeasonId[] = ['primavera', 'verao', 'outono', 'inverno'];
+export const DAYS_PER_SEASON = 6;
+
+export interface SeasonDef {
+  id: SeasonId;
+  label: string;
+  shortLabel: string;
+  tintColor: string;
+  tintAlpha: number;
+  huntBonus: number; // d20 bonus
+  woodMult: number;
+  mineMult: number;
+  shopMult: number;
+  hungerMult: number;
+  energyDrainMult: number;
+  effectLabel: string;
+}
+
+export const SEASONS: Record<SeasonId, SeasonDef> = {
+  primavera: {
+    id: 'primavera',
+    label: 'Primavera',
+    shortLabel: 'Prim.',
+    tintColor: 'rgba(110, 210, 130,',
+    tintAlpha: 0.05,
+    huntBonus: 2,
+    woodMult: 1.0,
+    mineMult: 1.0,
+    shopMult: 1.0,
+    hungerMult: 1.0,
+    energyDrainMult: 0.92,
+    effectLabel: 'Caça +2 no d20 · Fauna farta e energia estável',
+  },
+  verao: {
+    id: 'verao',
+    label: 'Verão',
+    shortLabel: 'Verão',
+    tintColor: 'rgba(255, 196, 92,',
+    tintAlpha: 0.07,
+    huntBonus: 0,
+    woodMult: 1.0,
+    mineMult: 1.0,
+    shopMult: 1.2,
+    hungerMult: 1.18,
+    energyDrainMult: 1.05,
+    effectLabel: 'Lojas +20% receita · Fome/sede sobe mais rápido',
+  },
+  outono: {
+    id: 'outono',
+    label: 'Outono',
+    shortLabel: 'Out.',
+    tintColor: 'rgba(218, 126, 48,',
+    tintAlpha: 0.08,
+    huntBonus: 0,
+    woodMult: 1.3,
+    mineMult: 1.05,
+    shopMult: 1.0,
+    hungerMult: 1.0,
+    energyDrainMult: 1.0,
+    effectLabel: 'Bosques/Florestas +30% madeira',
+  },
+  inverno: {
+    id: 'inverno',
+    label: 'Inverno',
+    shortLabel: 'Inv.',
+    tintColor: 'rgba(155, 200, 245,',
+    tintAlpha: 0.11,
+    huntBonus: -2,
+    woodMult: 0.9,
+    mineMult: 1.25,
+    shopMult: 1.0,
+    hungerMult: 1.1,
+    energyDrainMult: 1.18,
+    effectLabel: 'Minas +25% ouro · Caça -2 no d20 · Mais frio',
+  },
+};
+
+export interface WeatherDef {
+  id: WeatherId;
+  label: string;
+  fishBonus: number;
+  effectLabel: string;
+}
+
+export const WEATHERS: Record<WeatherId, WeatherDef> = {
+  sol: { id: 'sol', label: 'Ensolarado', fishBonus: 0, effectLabel: 'Tempo firme' },
+  chuva: { id: 'chuva', label: 'Chuva', fishBonus: 2, effectLabel: 'Pesca +2 no d20' },
+  neblina: { id: 'neblina', label: 'Neblina', fishBonus: 1, effectLabel: 'Névoa mística' },
+  tempestade: { id: 'tempestade', label: 'Tempestade', fishBonus: 3, effectLabel: 'Pesca +3 no d20 · Vento forte' },
+  neve: { id: 'neve', label: 'Neve', fishBonus: -1, effectLabel: 'Queda de neve suave' },
 };
 
 export const STAT_GEAR_POOL: Array<{ name: string; attribute: AttributeKey; bonus: number }> = [

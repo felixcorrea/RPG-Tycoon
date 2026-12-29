@@ -3,9 +3,12 @@ import {
   BUILDINGS,
   CLASS_INFO,
   CURSE_NAMES,
+  DAYS_PER_SEASON,
   DIFFICULTIES,
   DUNGEON_ORDER,
   EVENT_MONSTER_POOL,
+  FACTION_ORDER,
+  FACTIONS,
   FIRST_NAMES_F,
   FIRST_NAMES_M,
   FIRST_NAMES_NB,
@@ -22,9 +25,12 @@ import {
   RACES,
   RACE_SKIN_COLORS,
   SAND_COST,
+  SEASON_ORDER,
+  SEASONS,
   STAT_GEAR_POOL,
   SURNAMES,
   WATER_COST,
+  WEATHERS,
 } from './catalog';
 import { sound } from './sound';
 import {
@@ -34,9 +40,11 @@ import {
   Attributes,
   BuildingDef,
   BuildingInstance,
+  DailyHistoryEntry,
   DiceRollEntry,
   Difficulty,
   ExpansionSector,
+  FactionId,
   GameState,
   Gender,
   HuntStats,
@@ -46,6 +54,8 @@ import {
   MonsterUnit,
   ParkRules,
   Party,
+  SeasonId,
+  WeatherId,
   Race,
   ReputationBreakdown,
   Resources,
@@ -112,6 +122,64 @@ export function getAttrMod(score: number): number {
 
 export function getVisitorAttrMod(v: Visitor, attr: AttributeKey): number {
   return getAttrMod(getEffectiveAttr(v, attr));
+}
+
+export function getSeasonForDay(day: number): SeasonId {
+  const idx = Math.floor(Math.max(0, day - 1) / DAYS_PER_SEASON) % SEASON_ORDER.length;
+  return SEASON_ORDER[idx];
+}
+
+export function pickWeatherForSeason(season: SeasonId): WeatherId {
+  const r = Math.random();
+  if (season === 'inverno') {
+    if (r < 0.42) return 'neve';
+    if (r < 0.62) return 'neblina';
+    return 'sol';
+  }
+  if (season === 'outono') {
+    if (r < 0.34) return 'chuva';
+    if (r < 0.54) return 'neblina';
+    if (r < 0.64) return 'tempestade';
+    return 'sol';
+  }
+  if (season === 'primavera') {
+    if (r < 0.28) return 'chuva';
+    if (r < 0.38) return 'neblina';
+    return 'sol';
+  }
+  // verao
+  if (r < 0.14) return 'tempestade';
+  if (r < 0.24) return 'chuva';
+  return 'sol';
+}
+
+export function pickFactionForClass(advClass: AdventurerClass): FactionId {
+  if (advClass === 'Guerreiro' || advClass === 'Sacerdote') {
+    return Math.random() < 0.62 ? 'alvorecer' : pick(FACTION_ORDER);
+  }
+  if (advClass === 'Ladrão' || advClass === 'Bruxo' || advClass === 'Mercenário') {
+    return Math.random() < 0.62 ? 'sombra' : pick(FACTION_ORDER);
+  }
+  if (advClass === 'Caçador' || advClass === 'Atirador' || advClass === 'Bardo') {
+    return Math.random() < 0.62 ? 'mata' : pick(FACTION_ORDER);
+  }
+  return pick(FACTION_ORDER);
+}
+
+export function getHeroReputationInfo(v: Visitor): { score: number; title: string } {
+  const score = Math.round(
+    (v.renown || 0) * 2 +
+      (v.dungeonsCleared || 0) * 8 +
+      (v.monstersDefeated || 0) * 5 +
+      (v.duelsWon || 0) * 6 +
+      (v.animalsHunted || 0) * 2 +
+      Math.max(0, v.level - 1) * 4
+  );
+  if (score >= 160) return { score, title: 'Lenda Suprema' };
+  if (score >= 95) return { score, title: 'Campeão do Vale' };
+  if (score >= 50) return { score, title: 'Favorito da Guilda' };
+  if (score >= 20) return { score, title: 'Espada Conhecida' };
+  return { score, title: 'Recruta' };
 }
 
 function recordDiceRoll(
@@ -271,6 +339,7 @@ export function getBuildingEffectiveStats(state: GameState, b: BuildingInstance)
   const mergeTier = Math.max(1, Math.min(4, b.mergeTier || 1));
   const wildlifeLevel = Math.max(0, b.wildlifeLevel || 0);
   const diffMult = DIFFICULTIES[state.difficulty].upkeepMult;
+  const seasonDef = SEASONS[state.season || getSeasonForDay(state.day)];
   const baseUpkeep = def?.upkeepPerDay || 0;
   const upkeepPerDay =
     baseUpkeep > 0 || wildlifeLevel > 0
@@ -279,10 +348,12 @@ export function getBuildingEffectiveStats(state: GameState, b: BuildingInstance)
   const baseCap = def?.capacity || 1;
   const capacity = baseCap + (mergeTier - 1) * Math.max(1, Math.ceil(baseCap * 0.6));
   const yieldMult = 1 + (mergeTier - 1) * 0.75;
-  const woodYield = def?.woodYield ? Math.round(def.woodYield * yieldMult) : 0;
-  const workGoldYield = def?.workGoldYield ? Math.round(def.workGoldYield * yieldMult) : 0;
+  const woodSeasonMult = b.defId === 'bosque' || b.defId === 'floresta' ? seasonDef.woodMult : 1;
+  const mineSeasonMult = b.defId === 'mina_ouro' || b.defId === 'mina_gemas' ? seasonDef.mineMult : 1;
+  const woodYield = def?.woodYield ? Math.round(def.woodYield * yieldMult * woodSeasonMult) : 0;
+  const workGoldYield = def?.workGoldYield ? Math.round(def.workGoldYield * yieldMult * mineSeasonMult) : 0;
   const workMaterialsYield = def?.workMaterialsYield
-    ? Math.round(def.workMaterialsYield * yieldMult)
+    ? Math.round(def.workMaterialsYield * yieldMult * woodSeasonMult)
     : woodYield;
   const workEssenceYield = def?.workEssenceYield
     ? Math.max(def.workEssenceYield, Math.round(def.workEssenceYield * yieldMult))
@@ -291,7 +362,10 @@ export function getBuildingEffectiveStats(state: GameState, b: BuildingInstance)
   const fairWage = getFairWage(def);
   const workWage = getWorkWage(b);
   const isLowWage = workSite && b.isOpen && workWage < fairWage;
-  const passiveGold = def?.passiveGold ? Math.round(def.passiveGold * (1 + (mergeTier - 1) * 0.7)) : 0;
+  const shopSeasonMult = def?.category === 'shop' ? seasonDef.shopMult : 1;
+  const passiveGold = def?.passiveGold
+    ? Math.round(def.passiveGold * (1 + (mergeTier - 1) * 0.7) * mineSeasonMult * shopSeasonMult)
+    : 0;
   const passiveMaterials = def?.passiveMaterials
     ? Math.round(def.passiveMaterials * (1 + (mergeTier - 1) * 0.7))
     : 0;
@@ -895,6 +969,13 @@ function createVisitor(
     duelsWon: 0,
     duelsLost: 0,
     renown: isLegend ? Math.floor(randRange(18, 45)) : 0,
+    faction:
+      (partyId ? state.parties.find((p) => p.id === partyId)?.faction : undefined) ||
+      pickFactionForClass(advClass),
+    rivalId: null,
+    rivalName: null,
+    rivalWins: 0,
+    rivalLosses: 0,
     totalSpent: 0,
     partyId,
     x: pos.x,
@@ -946,6 +1027,7 @@ function createParty(state: GameState, isLegendary: boolean): Party {
     name: chosen.name,
     bannerColor: chosen.color,
     isLegendary,
+    faction: pick(FACTION_ORDER),
     memberIds: [],
     campBuildingId: null,
     plannedDungeonId: null,
@@ -1003,6 +1085,21 @@ export function createInitialGameState(difficulty: Difficulty = 'normal'): GameS
     bankruptDays: 0,
     departuresCount: 0,
     dailyUpkeepPaidDay: 1,
+    season: 'primavera',
+    weather: 'sol',
+    dailyRevenueAccum: 0,
+    dailyExpenseAccum: 0,
+    dailyHistory: [
+      {
+        day: 1,
+        gold: diff.starting.gold,
+        revenue: 0,
+        expenses: 0,
+        profit: 0,
+        prestige: difficulty === 'bebezinho' ? 80 : difficulty === 'hardcore' ? 25 : 45,
+        aliveCount: difficulty === 'hardcore' ? 4 : 7,
+      },
+    ],
     gatePos,
     graveyardPos,
   };
@@ -1670,7 +1767,8 @@ function getVisitorPower(v: Visitor): number {
   const curseMult = 1 - Math.min(0.45, v.curses.reduce((s, c) => s + c.penalty, 0));
   const energyMult = 0.72 + (v.energy / 100) * 0.35;
   const hungerPenalty = v.hunger > 75 ? 0.85 : 1.0;
-  return Math.max(8, power * blessingMult * curseMult * energyMult * hungerPenalty);
+  const factionMult = v.faction === 'alvorecer' ? 1.12 : 1.0;
+  return Math.max(8, power * blessingMult * curseMult * energyMult * hungerPenalty * factionMult);
 }
 
 function isMonsterAppropriateForVisitor(v: Visitor, m: MonsterUnit): boolean {
@@ -2634,7 +2732,16 @@ function chooseNextAction(state: GameState, v: Visitor) {
         const fish = (state.animals || []).find((a) => a.isAquatic && a.hiddenTimer <= 0);
         if (fish) {
           state.huntStats.attempts += 1;
-          const roll = recordDiceRoll(state, v, `Pescar ${fish.name}`, 'sabedoria', 10 + fish.tier * 2, getVisitorAttrMod(v, 'destreza') > 0 ? 1 : 0);
+          const weatherBonus = WEATHERS[state.weather || 'sol'].fishBonus;
+          const factionFishBonus = v.faction === 'mata' ? 2 : 0;
+          const roll = recordDiceRoll(
+            state,
+            v,
+            `Pescar ${fish.name}`,
+            'sabedoria',
+            10 + fish.tier * 2,
+            (getVisitorAttrMod(v, 'destreza') > 0 ? 1 : 0) + weatherBonus + factionFishBonus
+          );
           if (roll.success) {
             state.huntStats.successes += 1;
             state.huntStats.fishCaught += 1;
@@ -3342,25 +3449,69 @@ function resolveDuel(state: GameState, a: Visitor, b: Visitor) {
 
   const aAttr = attrFor(a);
   const bAttr = attrFor(b);
-  const aRoll = recordDiceRoll(state, a, `Duelo vs ${b.name}`, aAttr, 12 + Math.floor(b.level / 2));
-  const bRoll = recordDiceRoll(state, b, `Duelo vs ${a.name}`, bAttr, 12 + Math.floor(a.level / 2));
+  const aRoll = recordDiceRoll(
+    state,
+    a,
+    `Duelo vs ${b.name}`,
+    aAttr,
+    12 + Math.floor(b.level / 2),
+    a.faction === 'sombra' ? 2 : 0
+  );
+  const bRoll = recordDiceRoll(
+    state,
+    b,
+    `Duelo vs ${a.name}`,
+    bAttr,
+    12 + Math.floor(a.level / 2),
+    b.faction === 'sombra' ? 2 : 0
+  );
   const aScore = aRoll.total + getVisitorPower(a) * 0.08;
   const bScore = bRoll.total + getVisitorPower(b) * 0.08;
 
   const winner = aScore >= bScore ? a : b;
   const loser = winner.id === a.id ? b : a;
 
+  const wasRivalMatch =
+    (winner.rivalId === loser.id || loser.rivalId === winner.id);
+
   winner.duelsWon = (winner.duelsWon || 0) + 1;
   loser.duelsLost = (loser.duelsLost || 0) + 1;
-  winner.xp += 28;
+  winner.xp += wasRivalMatch ? 42 : 28;
   loser.xp += 14;
-  winner.renown = (winner.renown || 0) + 2;
-  winner.prestige += 5;
-  winner.mood = clamp(winner.mood + 14, 0, 100);
-  loser.mood = clamp(loser.mood - 6, 0, 100);
+  winner.renown = (winner.renown || 0) + (wasRivalMatch ? 4 : 2);
+  winner.prestige += wasRivalMatch ? 8 : 5;
+  winner.mood = clamp(winner.mood + (wasRivalMatch ? 20 : 14), 0, 100);
+  loser.mood = clamp(loser.mood - (wasRivalMatch ? 12 : 6), 0, 100);
   winner.energy = clamp(winner.energy - 10, 5, 100);
   loser.energy = clamp(loser.energy - 14, 5, 100);
   loser.hp = Math.max(8, Math.round(loser.hp - loser.maxHp * 0.16));
+
+  if (wasRivalMatch) {
+    winner.rivalWins = (winner.rivalWins || 0) + 1;
+    loser.rivalLosses = (loser.rivalLosses || 0) + 1;
+  } else if (
+    winner.faction &&
+    loser.faction &&
+    winner.faction !== loser.faction &&
+    !winner.rivalId &&
+    !loser.rivalId
+  ) {
+    winner.rivalId = loser.id;
+    winner.rivalName = loser.name;
+    winner.rivalWins = 1;
+    winner.rivalLosses = 0;
+    loser.rivalId = winner.id;
+    loser.rivalName = winner.name;
+    loser.rivalWins = 0;
+    loser.rivalLosses = 1;
+    addLog(
+      state,
+      'warning',
+      `RIVALIDADE: ${winner.name} (${FACTIONS[winner.faction].shortName}) e ${loser.name} (${FACTIONS[loser.faction].shortName}) tornaram-se rivais!`,
+      winner.id,
+      'visitor'
+    );
+  }
 
   let betNote = '';
   if (state.parkRules.allowDuelBets) {
@@ -3381,17 +3532,25 @@ function resolveDuel(state: GameState, a: Visitor, b: Visitor) {
     }
   }
 
-  addThought(winner, `Venci um duelo contra ${loser.name}${betNote}!`, state.day);
-  addThought(loser, `Perdi um duelo contra ${winner.name}. Vou treinar mais!`, state.day);
+  addThought(
+    winner,
+    `${wasRivalMatch ? 'Bati meu rival' : 'Venci um duelo contra'} ${loser.name}${betNote}!`,
+    state.day
+  );
+  addThought(
+    loser,
+    `${wasRivalMatch ? 'Perdi para meu rival' : 'Perdi um duelo contra'} ${winner.name}. Vou treinar mais!`,
+    state.day
+  );
   addLog(
     state,
-    'info',
-    `Duelo: ${winner.name} venceu ${loser.name}${betNote}${tax > 0 ? ` (taxa parque: ${tax}o)` : ''}.`,
+    wasRivalMatch ? 'legend' : 'info',
+    `${wasRivalMatch ? 'DUELO DE RIVAIS' : 'Duelo'}: ${winner.name} venceu ${loser.name}${betNote}${tax > 0 ? ` (taxa parque: ${tax}o)` : ''}.`,
     winner.id,
     'visitor'
   );
-  addFloat(state, winner.x, winner.y, `Venceu Duelo!`, '#f4d36e', 44);
-  spawnParticles(state, winner.x, winner.y, 'sparkle', 6, '#f5d061');
+  addFloat(state, winner.x, winner.y, wasRivalMatch ? `Venceu Rival!` : `Venceu Duelo!`, '#f4d36e', 44);
+  spawnParticles(state, winner.x, winner.y, 'sparkle', wasRivalMatch ? 10 : 6, '#f5d061');
   levelUpIfReady(state, winner);
   winner.activityTimer = 1.4;
   loser.activityTimer = 1.4;
@@ -3420,6 +3579,8 @@ function resolveAnimalHunt(state: GameState, hunter: Visitor, animal: WildAnimal
   );
   const isGroup = helpers.length > 0;
   const classBonus = hunter.advClass === 'Caçador' ? 3 : hunter.advClass === 'Atirador' ? 2 : 0;
+  const factionHuntBonus = hunter.faction === 'mata' ? 2 : 0;
+  const seasonHuntBonus = SEASONS[state.season || getSeasonForDay(state.day)].huntBonus;
   const groupBonus = Math.min(6, helpers.length * 2);
   const dc = (animal.kind === 'coelho' ? 11 : 13) + (animal.tier - 1) * 2;
   const roll = recordDiceRoll(
@@ -3428,7 +3589,7 @@ function resolveAnimalHunt(state: GameState, hunter: Visitor, animal: WildAnimal
     `Caçar ${animal.name}`,
     'destreza',
     dc,
-    classBonus + groupBonus,
+    classBonus + groupBonus + factionHuntBonus + seasonHuntBonus,
     isGroup
   );
 
@@ -3923,11 +4084,52 @@ export function stepSimulation(state: GameState, rawDt: number) {
         `Dia ${state.day}: +${diff.materialGainPerDay} materiais · manutenção -${totalUpkeep} ouro.`
       );
     }
+    // Snapshot previous day's financial history before starting new day
+    const prevSeason = state.season || getSeasonForDay(state.day);
+    const totalRevAll = state.buildings.reduce((s, b) => s + Math.round(b.totalRevenue || 0), 0);
+    const totalExpAll = state.buildings.reduce(
+      (s, b) => s + Math.round((b.totalUpkeepPaid || 0) + (b.totalWagesPaid || 0)),
+      0
+    );
+    const prevHist = Array.isArray(state.dailyHistory) ? state.dailyHistory : [];
+    const lastEntry = prevHist[prevHist.length - 1];
+    const dayRev = lastEntry ? Math.max(0, totalRevAll - (state.dailyRevenueAccum ?? totalRevAll)) : Math.max(0, totalRevAll);
+    const dayExp = lastEntry
+      ? Math.max(0, totalExpAll - (state.dailyExpenseAccum ?? totalExpAll))
+      : Math.max(0, totalExpAll);
+
     // Expire old blessings
     for (const v of state.visitors) {
       v.blessings = v.blessings.filter((bl) => bl.expiresAtDay >= state.day);
     }
     recalculateParkPrestige(state);
+
+    // Update season & weather!
+    const newSeason = getSeasonForDay(state.day);
+    state.season = newSeason;
+    state.weather = pickWeatherForSeason(newSeason);
+    if (newSeason !== prevSeason) {
+      const sDef = SEASONS[newSeason];
+      addLog(
+        state,
+        'info',
+        `Nova estação: ${sDef.label}! (${sDef.effectLabel})`
+      );
+      addFloat(state, state.gatePos.x, state.gatePos.y - 1, `${sDef.label}!`, '#ffe082', 52);
+    }
+
+    const histEntry: DailyHistoryEntry = {
+      day: state.day,
+      gold: Math.round(state.resources.gold),
+      revenue: Math.round(dayRev),
+      expenses: Math.round(dayExp + totalUpkeep),
+      profit: Math.round(dayRev - (dayExp + totalUpkeep)),
+      prestige: state.parkPrestige,
+      aliveCount: state.visitors.filter((v) => v.alive).length,
+    };
+    state.dailyRevenueAccum = totalRevAll;
+    state.dailyExpenseAccum = totalExpAll;
+    state.dailyHistory = [...prevHist.slice(-13), histEntry];
   }
 
   // Visitor spawning
@@ -4088,10 +4290,14 @@ export function stepSimulation(state: GameState, rawDt: number) {
   }
 
   // Update visitors
+  const activeSeasonDef = SEASONS[state.season || getSeasonForDay(state.day)];
   for (const v of state.visitors) {
     if (!v.alive) continue;
     v.parkTime += dt;
-    v.hunger = clamp(v.hunger + dt * 0.42, 0, 100);
+    v.hunger = clamp(v.hunger + dt * 0.42 * activeSeasonDef.hungerMult, 0, 100);
+    if (activeSeasonDef.energyDrainMult > 1.05 && v.state === 'WANDERING') {
+      v.energy = clamp(v.energy - dt * 0.14 * (activeSeasonDef.energyDrainMult - 1), 0, 100);
+    }
     // Eat carried cooked meal if hungry
     if (v.hunger > 68 && (v.cookedMeals || 0) > 0) {
       v.cookedMeals -= 1;
@@ -4628,6 +4834,10 @@ export function canMoveBuildingTo(
   if (b.defId === 'portao_real') {
     return { ok: false, reason: 'O Portão Real não pode ser movido.' };
   }
+  const sourceTile = state.tiles[b.y]?.[b.x];
+  if (!sourceTile?.unlocked) {
+    return { ok: false, reason: 'Expanda este setor primeiro para mover este elemento.' };
+  }
   const t = state.tiles[y]?.[x];
   if (!t) return { ok: false, reason: 'Fora do mapa.' };
   if (!t.unlocked) return { ok: false, reason: 'Expanda este setor primeiro.' };
@@ -4693,6 +4903,10 @@ export function canMoveVisitorTo(
 ): { ok: boolean; reason?: string } {
   const v = state.visitors.find((vv) => vv.id === visitorId);
   if (!v || !v.alive) return { ok: false, reason: 'Aventureiro não disponível.' };
+  const sourceTile = state.tiles[Math.round(v.y)]?.[Math.round(v.x)];
+  if (!sourceTile?.unlocked) {
+    return { ok: false, reason: 'Expanda este setor primeiro para mover este aventureiro.' };
+  }
   const t = state.tiles[y]?.[x];
   if (!t) return { ok: false, reason: 'Fora do mapa.' };
   if (!t.unlocked) return { ok: false, reason: 'Expanda este setor primeiro.' };
@@ -4928,6 +5142,9 @@ export function makeSnapshot(state: GameState): UISnapshot {
     bankruptDays: state.bankruptDays || 0,
     departuresCount: state.departuresCount || 0,
     reputationBreakdown: state.reputationBreakdown ? { ...state.reputationBreakdown } : undefined,
+    season: state.season || getSeasonForDay(state.day),
+    weather: state.weather || 'sol',
+    dailyHistory: Array.isArray(state.dailyHistory) ? state.dailyHistory.slice(-14) : [],
   };
 }
 
@@ -5001,6 +5218,7 @@ export function loadSavedGame(): GameState | null {
       if (v.animalsHunted === undefined) v.animalsHunted = 0;
       if (v.duelsWon === undefined) v.duelsWon = 0;
       if (v.duelsLost === undefined) v.duelsLost = 0;
+      if (!v.faction) v.faction = pickFactionForClass(v.advClass);
       if (v.boatReturning === undefined) v.boatReturning = false;
       if (v.alive && !v.inBoat && v.state !== 'ON_QUEST' && v.state !== 'IN_BUILDING') {
         const curTile = parsed.tiles[Math.round(v.y)]?.[Math.round(v.x)];
@@ -5011,6 +5229,12 @@ export function loadSavedGame(): GameState | null {
           v.path = [];
         }
       }
+    }
+    if (!parsed.season) parsed.season = getSeasonForDay(parsed.day || 1);
+    if (!parsed.weather) parsed.weather = 'sol';
+    if (!Array.isArray(parsed.dailyHistory)) parsed.dailyHistory = [];
+    for (const p of parsed.parties || []) {
+      if (!p.faction) p.faction = pick(FACTION_ORDER);
     }
     ensureEventQueue(parsed);
     return parsed;

@@ -1,4 +1,4 @@
-import { BUILDINGS, GRID_SIZE, MONSTER_DEFS, TILE_H, TILE_W } from './catalog';
+import { BUILDINGS, GRID_SIZE, MONSTER_DEFS, SEASONS, TILE_H, TILE_W } from './catalog';
 import {
   canMoveBuildingTo,
   canMoveVisitorTo,
@@ -1043,8 +1043,14 @@ export function renderWorld(
         drawBuildingAnimatedOverlay(ctx, b, state, t, rot);
         ctx.restore();
         if (isHover && def) {
+          const tileUnlocked = !!state.tiles[b.y]?.[b.x]?.unlocked;
           const closedTag = !b.isOpen && !def.isSpecial && def.category !== 'decor' ? ' (Fechada)' : '';
-          const moveTag = opts.tool === 'move' && b.defId !== 'portao_real' ? ' · Mover' : '';
+          const moveTag =
+            opts.tool === 'move' && b.defId !== 'portao_real'
+              ? tileUnlocked
+                ? ' · Mover'
+                : ' · Setor bloqueado'
+              : '';
           const label = `${getBuildingDisplayName(b)}${closedTag}${moveTag}`;
           ctx.font = '700 9.5px "JetBrains Mono", monospace';
           const tw = ctx.measureText(label).width + 10;
@@ -1052,10 +1058,10 @@ export function renderWorld(
           const ly = Math.round(sy + 14);
           ctx.fillStyle = 'rgba(20, 14, 10, 0.88)';
           ctx.fillRect(lx, ly, Math.round(tw), 15);
-          ctx.strokeStyle = closedTag ? '#ff6b54' : opts.tool === 'move' ? '#7fe0ff' : '#ffe87a';
+          ctx.strokeStyle = closedTag || (!tileUnlocked && opts.tool === 'move') ? '#ff6b54' : opts.tool === 'move' ? '#7fe0ff' : '#ffe87a';
           ctx.lineWidth = 1;
           ctx.strokeRect(lx, ly, Math.round(tw), 15);
-          ctx.fillStyle = closedTag ? '#ffd0c7' : '#fff5cf';
+          ctx.fillStyle = closedTag || (!tileUnlocked && opts.tool === 'move') ? '#ffd0c7' : '#fff5cf';
           ctx.textAlign = 'center';
           ctx.fillText(label, sx, ly + 10.5);
         }
@@ -1256,6 +1262,42 @@ export function renderWorld(
     const dusk = ((state.dayProgress - 0.62) / 0.13) * 0.11;
     ctx.fillStyle = `rgba(218, 132, 56, ${dusk})`;
     ctx.fillRect(0, 0, width, height);
+  }
+
+  // Seasonal atmospheric tint & dynamic weather precipitation (rain / storm / snow / fog)
+  const seasonDef = SEASONS[state.season || 'primavera'];
+  if (seasonDef && seasonDef.tintAlpha > 0) {
+    ctx.fillStyle = `${seasonDef.tintColor}${seasonDef.tintAlpha})`;
+    ctx.fillRect(0, 0, width, height);
+  }
+  const weather = state.weather || 'sol';
+  if (weather === 'neblina') {
+    ctx.fillStyle = 'rgba(215, 224, 232, 0.14)';
+    ctx.fillRect(0, 0, width, height);
+  } else if (weather === 'chuva' || weather === 'tempestade') {
+    const isStorm = weather === 'tempestade';
+    ctx.fillStyle = isStorm ? 'rgba(18, 28, 44, 0.22)' : 'rgba(28, 42, 62, 0.10)';
+    ctx.fillRect(0, 0, width, height);
+    const drops = isStorm ? 85 : 48;
+    ctx.strokeStyle = isStorm ? 'rgba(190, 218, 255, 0.42)' : 'rgba(175, 210, 248, 0.30)';
+    ctx.lineWidth = isStorm ? 1.3 : 1;
+    ctx.beginPath();
+    for (let i = 0; i < drops; i++) {
+      const rx = ((i * 197 + t * (isStorm ? 460 : 320)) % (width + 80)) - 40;
+      const ry = ((i * 131 + t * (isStorm ? 720 : 540)) % (height + 40)) - 20;
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx - (isStorm ? 12 : 6), ry + (isStorm ? 22 : 14));
+    }
+    ctx.stroke();
+  } else if (weather === 'neve') {
+    const flakes = 64;
+    ctx.fillStyle = 'rgba(240, 248, 255, 0.72)';
+    for (let i = 0; i < flakes; i++) {
+      const sx = ((i * 173 + Math.sin(t * 0.9 + i) * 28 + width) % width);
+      const sy = ((i * 97 + t * (34 + (i % 5) * 7)) % height);
+      const sz = i % 4 === 0 ? 3 : 2;
+      ctx.fillRect(Math.round(sx), Math.round(sy), sz, sz);
+    }
   }
 }
 

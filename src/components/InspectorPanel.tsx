@@ -235,7 +235,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               </div>
             </div>
             <div className="flex items-center gap-0.5 shrink-0">
-              {v.alive && (
+              {v.alive && gameState.tiles[Math.round(v.y)]?.[Math.round(v.x)]?.unlocked && (
                 <button
                   onClick={() => onPickUpEntity({ type: 'visitor', id: v.id })}
                   title="Mover aventureiro pelo mapa"
@@ -733,7 +733,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               </div>
             </div>
             <div className="flex items-center gap-0.5 shrink-0">
-              {b.defId !== 'portao_real' && (
+              {b.defId !== 'portao_real' && gameState.tiles[b.y]?.[b.x]?.unlocked && (
                 <button
                   onClick={() => onPickUpEntity({ type: 'building', id: b.id })}
                   title="Mover / reposicionar instalação no mapa"

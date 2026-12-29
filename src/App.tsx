@@ -527,13 +527,23 @@ export default function App() {
         }
         return;
       }
-      // Not holding anything yet: pick up visitor or building!
+      // Not holding anything yet: pick up visitor or building (only in unlocked sectors)!
       if (pick.visitor) {
+        const vt = s.tiles[Math.round(pick.visitor.y)]?.[Math.round(pick.visitor.x)];
+        if (!vt?.unlocked) {
+          showToast('Expanda este setor primeiro para mover este aventureiro.');
+          return;
+        }
         setHeldEntity({ type: 'visitor', id: pick.visitor.id });
         showToast(`Segurando ${pick.visitor.name} — mova o mouse e clique onde deseja soltar (Esc cancela).`);
         return;
       }
       if (pick.building) {
+        const bt = s.tiles[pick.building.y]?.[pick.building.x];
+        if (!bt?.unlocked) {
+          showToast('Expanda este setor primeiro para mover este elemento.');
+          return;
+        }
         if (pick.building.defId === 'portao_real') {
           showToast('O Portão Real não pode ser movido.');
           return;
@@ -1020,6 +1030,20 @@ export default function App() {
             onMergeBuilding={handleMergeBuilding}
             onUpgradeWildlife={handleUpgradeWildlife}
             onPickUpEntity={(ent) => {
+              const s = stateRef.current;
+              if (ent.type === 'building') {
+                const b = s.buildings.find((bb) => bb.id === ent.id);
+                if (!b || !s.tiles[b.y]?.[b.x]?.unlocked) {
+                  showToast('Expanda este setor primeiro para mover este elemento.');
+                  return;
+                }
+              } else {
+                const v = s.visitors.find((vv) => vv.id === ent.id);
+                if (!v || !s.tiles[Math.round(v.y)]?.[Math.round(v.x)]?.unlocked) {
+                  showToast('Expanda este setor primeiro para mover este aventureiro.');
+                  return;
+                }
+              }
               setActiveCategory(null);
               setSelectedBuildId(null);
               setSelectedMonsterKind(null);

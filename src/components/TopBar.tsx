@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import {
   BookOpen,
   Check,
+  Cloud,
+  CloudRain,
   Coins,
   Crown,
   FastForward,
@@ -13,13 +15,15 @@ import {
   Play,
   RotateCcw,
   Skull,
+  Snowflake,
   Sparkles,
   Star,
+  Sun,
   Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { DIFFICULTIES } from '../game/catalog';
+import { DIFFICULTIES, SEASONS, WEATHERS } from '../game/catalog';
 import { UISnapshot } from '../game/types';
 
 interface TopBarProps {
@@ -182,6 +186,30 @@ export const TopBar: React.FC<TopBarProps> = ({
           <span className="font-mono-num text-xs">Dia {snapshot.day}</span>
           <span className="text-[11px] text-[#ab9b80]">· {diff.label}</span>
         </div>
+
+        {(() => {
+          const sDef = SEASONS[snapshot.season || 'primavera'];
+          const wDef = WEATHERS[snapshot.weather || 'sol'];
+          const wIcon =
+            snapshot.weather === 'neve' ? (
+              <Snowflake className="w-3.5 h-3.5 text-sky-200" />
+            ) : snapshot.weather === 'chuva' || snapshot.weather === 'tempestade' ? (
+              <CloudRain className="w-3.5 h-3.5 text-sky-300" />
+            ) : snapshot.weather === 'neblina' ? (
+              <Cloud className="w-3.5 h-3.5 text-stone-300" />
+            ) : (
+              <Sun className="w-3.5 h-3.5 text-amber-300" />
+            );
+          return (
+            <div
+              className="hidden xl:flex items-center gap-1 whitespace-nowrap shrink-0 px-1.5 py-0.5 bg-black/35 border border-amber-500/20 text-[11px] text-[#e6d5b3]"
+              title={`${sDef.label}: ${sDef.effectLabel} | Clima: ${wDef.label} (${wDef.effectLabel})`}
+            >
+              {wIcon}
+              <span>{sDef.shortLabel}</span>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Zone 3: Speed & Primary Controls */}
