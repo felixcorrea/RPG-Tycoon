@@ -16,9 +16,11 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { BUILDINGS, DUNGEON_ORDER, EVENT_MONSTER_POOL, MONSTER_DEFS } from '../game/catalog';
+import { BUILDINGS, DIFFICULTIES, DUNGEON_ORDER, EVENT_MONSTER_POOL, MONSTER_DEFS } from '../game/catalog';
 import {
   getBuildingDisplayName,
+  getBuildingEffectiveStats,
+  getDailyUpkeep,
   getDungeonUnlockStatus,
   getEventMonsterQueue,
 } from '../game/engine';
@@ -65,6 +67,7 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
   onUpdateParkRules,
 }) => {
   const [addKind, setAddKind] = useState<MonsterKind>(() => EVENT_MONSTER_POOL[0]?.kind ?? 'goblin');
+  const [manageSort, setManageSort] = useState<'loss' | 'upkeepDay' | 'expense' | 'revenue'>('upkeepDay');
   if (!open) return null;
 
   const favorites = gameState.visitors.filter((v) => v.isFavorite);
@@ -137,24 +140,95 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
             })
             .map((b) => {
               const def = BUILDINGS[b.defId];
+              const eff = getBuildingEffectiveStats(gameState, b);
               const rev = Math.round(b.totalRevenue || 0);
               const upkeep = Math.round(b.totalUpkeepPaid || 0);
               const wages = Math.round(b.totalWagesPaid || 0);
               const exp = upkeep + wages;
-              return { b, def, rev, upkeep, wages, exp, net: rev - exp };
+              return {
+                b,
+                def,
+                rev,
+                upkeep,
+                wages,
+                exp,
+                net: rev - exp,
+                upkeepDay: eff.upkeepPerDay,
+                mergeTier: eff.mergeTier,
+                isWork: eff.isWorkBuilding,
+                workWage: eff.workWage,
+                fairWage: eff.fairWage,
+                isLowWage: eff.isLowWage,
+              };
             });
+
+          const sortedRows = [...rows].sort((a, b) => {
+            if (manageSort === 'loss') return a.net - b.net;
+            if (manageSort === 'upkeepDay') return b.upkeepDay - a.upkeepDay;
+            if (manageSort === 'expense') return b.exp - a.exp;
+            return b.rev - a.rev;
+          });
 
           const totalRev = rows.reduce((s, r) => s + r.rev, 0);
           const totalExp = rows.reduce((s, r) => s + r.exp, 0);
+          const dailyUpkeep = getDailyUpkeep(gameState);
           const totalDebt = gameState.visitors.reduce((s, v) => s + (v.debtGold || 0), 0);
           const topEarner = [...rows].sort((a, b) => b.rev - a.rev)[0];
-          const topSpender = [...rows].sort((a, b) => b.exp - a.exp)[0];
+          const topSpender = [...rows].sort((a, b) => b.upkeepDay - a.upkeepDay)[0];
           const wildLand = (gameState.animals || []).filter((a) => !a.isAquatic).length;
           const wildFish = (gameState.animals || []).filter((a) => a.isAquatic).length;
           const scarceHunting = hunt.failuresNoPrey >= 2 || wildLand <= 3;
 
+          const aliveHeroes = gameState.visitors.filter(
+            (v) => v.alive && !(v.state === 'ON_QUEST' && v.questTimer > 50000)
+          );
+          const avgLevel = aliveHeroes.length
+            ? (aliveHeroes.reduce((s, v) => s + v.level, 0) / aliveHeroes.length).toFixed(1)
+            : '0.0';
+          const avgXp = aliveHeroes.length
+            ? Math.round(aliveHeroes.reduce((s, v) => s + v.xp, 0) / aliveHeroes.length)
+            : 0;
+          const rep = gameState.reputationBreakdown;
+          const bankruptDays = gameState.bankruptDays || 0;
+          const departures = gameState.departuresCount || 0;
+
           return (
             <div className="space-y-3">
+              {/* Dynamic Reputation & Park Health */}
+              <div className={`p-2.5 border space-y-1.5 ${bankruptDays > 0 || gameState.parkRating < 40 ? 'bg-rose-950/45 border-rose-500/60' : 'bg-black/30 border-amber-500/30'}`}>
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[#f5e6c4] text-[11px]">
+                    Reputação & Saúde do Parque
+                  </span>
+                  <span className="font-mono-num text-[11px] font-bold text-amber-300">
+                    {gameState.parkPrestige} rep · {gameState.parkRating}% saúde
+                  </span>
+                </div>
+                {rep && (
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[10px] font-mono-num">
+                    <div className="text-emerald-300">+Construções/Fusão: +{rep.baseAndBuildings}</div>
+                    <div className="text-emerald-300">+Heróis/Vitórias: +{rep.adventurersAndClears}</div>
+                    {rep.closedPenalty > 0 && <div className="text-rose-300">-Locais fechados: -{rep.closedPenalty}</div>}
+                    {rep.bankruptPenalty > 0 && <div className="text-rose-300 font-bold">-Inadimplência: -{rep.bankruptPenalty}</div>}
+                    {rep.deathPenalty > 0 && <div className="text-rose-300">-Mortes: -{rep.deathPenalty}</div>}
+                    {rep.monsterPenalty > 0 && <div className="text-rose-300">-Monstros soltos: -{rep.monsterPenalty}</div>}
+                    {rep.moodPenalty > 0 && <div className="text-rose-300">-Fome/Humor: -{rep.moodPenalty}</div>}
+                    {rep.huntPenalty > 0 && <div className="text-amber-300">-Caça escassa: -{rep.huntPenalty}</div>}
+                    {rep.departurePenalty > 0 && <div className="text-rose-300">-Partidas: -{rep.departurePenalty}</div>}
+                    {rep.lowWagePenalty > 0 && <div className="text-rose-300 font-bold">-Salários baixos: -{rep.lowWagePenalty}</div>}
+                  </div>
+                )}
+                <div className="pt-1 border-t border-white/10 flex flex-wrap justify-between gap-2 text-[10px] text-[#d9c8a6] font-mono-num">
+                  <span>Nível méd.: <strong>{avgLevel}</strong> ({avgXp} XP)</span>
+                  <span className={departures > 0 ? 'text-rose-300 font-bold' : ''}>
+                    Partiram: {departures}
+                  </span>
+                  <span className={bankruptDays > 0 ? 'text-rose-300 font-bold' : 'text-emerald-300'}>
+                    {bankruptDays > 0 ? `Inadimplente: ${bankruptDays}d` : 'Contas em dia'}
+                  </span>
+                </div>
+              </div>
+
               {/* Summary KPI cards */}
               <div className="grid grid-cols-2 gap-2">
                 <div className="p-2 bg-black/30 border border-emerald-500/30">
@@ -166,10 +240,8 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
                   <div className="font-mono-num text-base font-bold text-rose-300">-{totalExp}o</div>
                 </div>
                 <div className="p-2 bg-black/30 border border-amber-500/30">
-                  <div className="text-[10px] text-[#cbb996]">Lucro Líquido</div>
-                  <div className={`font-mono-num text-sm font-bold ${totalRev - totalExp >= 0 ? 'text-amber-300' : 'text-rose-300'}`}>
-                    {totalRev - totalExp >= 0 ? '+' : ''}{totalRev - totalExp}o
-                  </div>
+                  <div className="text-[10px] text-[#cbb996]">Manutenção / Dia</div>
+                  <div className="font-mono-num text-sm font-bold text-amber-300">-{dailyUpkeep}o/dia</div>
                 </div>
                 <div className="p-2 bg-black/30 border border-sky-500/30">
                   <div className="text-[10px] text-[#cbb996]">Dívidas a Receber</div>
@@ -189,42 +261,82 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
                   </div>
                 </div>
                 <div className="p-2 bg-rose-950/35 border border-rose-600/30">
-                  <div className="text-rose-200/80 uppercase text-[9.5px] font-semibold">Maior Gasto</div>
+                  <div className="text-rose-200/80 uppercase text-[9.5px] font-semibold">Maior Manut./Dia</div>
                   <div className="font-semibold text-[#f5e6c4] truncate mt-0.5">
                     {topSpender ? getBuildingDisplayName(topSpender.b) : '—'}
                   </div>
                   <div className="font-mono-num text-rose-300 font-bold">
-                    {topSpender ? `${topSpender.exp}o` : '0o'}
+                    {topSpender ? `-${topSpender.upkeepDay}o/dia` : '0o/dia'}
                   </div>
                 </div>
               </div>
 
-              {/* Per-facility breakdown table */}
+              {/* Per-facility breakdown table with sort filters */}
               <div className="p-2 bg-black/30 border border-amber-500/20 space-y-1.5">
-                <div className="font-semibold text-[#f5e6c4] text-[11px]">Balanço por Instalação</div>
-                <div className="max-h-44 overflow-y-auto space-y-1 pr-0.5">
-                  {[...rows]
-                    .sort((a, b) => b.net - a.net)
-                    .map(({ b, rev, upkeep, wages, net }) => (
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="font-semibold text-[#f5e6c4] text-[11px]">Balanço por Instalação</div>
+                  <div className="flex items-center gap-1 text-[9.5px]">
+                    {(
+                      [
+                        { id: 'upkeepDay', label: 'Manut./d' },
+                        { id: 'loss', label: 'Prejuízo' },
+                        { id: 'expense', label: 'Gasto' },
+                        { id: 'revenue', label: 'Receita' },
+                      ] as const
+                    ).map((opt) => (
                       <button
-                        key={b.id}
-                        onClick={() => {
-                          onSelectEntity({ type: 'building', id: b.id });
-                          onFocusPos(b.x, b.y);
-                        }}
-                        className="w-full text-left px-2 py-1 bg-white/5 hover:bg-white/10 flex items-center justify-between gap-2 text-[10.5px] cursor-pointer"
+                        key={opt.id}
+                        onClick={() => setManageSort(opt.id)}
+                        className={`px-1.5 py-0.5 border cursor-pointer ${
+                          manageSort === opt.id
+                            ? 'bg-amber-700/85 border-amber-400 text-white'
+                            : 'bg-black/30 border-amber-500/20 text-[#cbb996] hover:bg-white/10'
+                        }`}
                       >
-                        <div className="min-w-0">
-                          <div className="text-[#f0dfb8] truncate">{getBuildingDisplayName(b)}</div>
-                          <div className="text-[9.5px] text-[#a89574] font-mono-num">
-                            Rec: +{rev}o · Man: {upkeep}o · Sal: {wages}o
-                          </div>
-                        </div>
-                        <span className={`font-mono-num font-bold shrink-0 ${net >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
-                          {net >= 0 ? '+' : ''}{net}o
-                        </span>
+                        {opt.label}
                       </button>
                     ))}
+                  </div>
+                </div>
+                <div className="max-h-48 overflow-y-auto space-y-1 pr-0.5">
+                  {sortedRows.map(({ b, rev, upkeep, wages, net, upkeepDay, mergeTier, isWork, workWage, isLowWage }) => (
+                    <button
+                      key={b.id}
+                      onClick={() => {
+                        onSelectEntity({ type: 'building', id: b.id });
+                        onFocusPos(b.x, b.y);
+                      }}
+                      className="w-full text-left px-2 py-1 bg-white/5 hover:bg-white/10 flex items-center justify-between gap-2 text-[10.5px] cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[#f0dfb8] truncate flex items-center gap-1">
+                          <span className="truncate">{getBuildingDisplayName(b)}</span>
+                          {mergeTier >= 2 && (
+                            <span className="text-[9px] px-1 bg-amber-800/70 text-amber-200 font-mono-num shrink-0">
+                              Nv.{mergeTier}
+                            </span>
+                          )}
+                          {isLowWage && (
+                            <span className="text-[9px] px-1 bg-rose-900/80 text-rose-200 shrink-0">
+                              Sal.↓
+                            </span>
+                          )}
+                          {!b.isOpen && (
+                            <span className="text-[9px] px-1 bg-rose-900/80 text-rose-200 shrink-0">
+                              Fech.
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[9.5px] text-[#a89574] font-mono-num">
+                          <span className="text-amber-200">-{upkeepDay}o/d</span>
+                          {isWork ? ` · Sal/t: ${workWage}o` : ''} · Rec: +{rev}o · Man: {upkeep}o · Sal: {wages}o
+                        </div>
+                      </div>
+                      <span className={`font-mono-num font-bold shrink-0 ${net >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                        {net >= 0 ? '+' : ''}{net}o
+                      </span>
+                    </button>
+                  ))}
                 </div>
               </div>
 
@@ -722,17 +834,25 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
         {/* === CAÍDOS / RESSURREIÇÃO === */}
         {tab === 'fallen' && (
           <div className="space-y-2.5">
-            <label className="flex items-center justify-between gap-2 p-2 bg-black/30 border border-amber-500/20 cursor-pointer">
-              <span className="text-[11px] text-[#e8d9bc]">
-                Ressurreição automática nos templos
-              </span>
-              <input
-                type="checkbox"
-                checked={gameState.autoResurrect}
-                onChange={onToggleAutoResurrect}
-                className="accent-amber-500 cursor-pointer"
-              />
-            </label>
+            {DIFFICULTIES[gameState.difficulty].requiresResurrectRoll ? (
+              <div className="p-2 bg-rose-950/60 border border-rose-500/45 text-[10.5px] text-rose-200 leading-snug">
+                <strong>Modo Hardcore:</strong> cada ressurreição exige rolagem de{' '}
+                <strong>d20 + CON + templo (CD {DIFFICULTIES[gameState.difficulty].resurrectDc ?? 12})</strong>.
+                Falhar sela a alma em <strong>morte definitiva</strong>! A ressurreição automática fica desativada.
+              </div>
+            ) : (
+              <label className="flex items-center justify-between gap-2 p-2 bg-black/30 border border-amber-500/20 cursor-pointer">
+                <span className="text-[11px] text-[#e8d9bc]">
+                  Ressurreição automática nos templos
+                </span>
+                <input
+                  type="checkbox"
+                  checked={gameState.autoResurrect}
+                  onChange={onToggleAutoResurrect}
+                  className="accent-amber-500 cursor-pointer"
+                />
+              </label>
+            )}
 
             {fallen.length === 0 ? (
               <p className="text-[#bfb094] text-center py-6">
@@ -742,7 +862,11 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
               fallen.map((v) => (
                 <div
                   key={v.id}
-                  className="p-2.5 bg-black/35 border border-rose-500/30 space-y-2"
+                  className={`p-2.5 border space-y-2 ${
+                    v.permanentlyDead
+                      ? 'bg-black/50 border-rose-800/50 opacity-85'
+                      : 'bg-black/35 border-rose-500/30'
+                  }`}
                 >
                   <div className="flex items-start gap-2">
                     <div className="bg-black/40 border border-rose-500/30 p-0.5 shrink-0 opacity-85">
@@ -766,13 +890,17 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
                       <div className="text-[10.5px] text-[#c7b494]">
                         {v.advClass} Nv.{v.level} · {v.resurrectionCount}× ressuscitado
                       </div>
-                      <div className="text-[10.5px] text-rose-300/80">
+                      <div className="text-[10px] text-rose-300/80">
                         Causa: {v.deathCause}
                       </div>
                     </div>
                   </div>
 
-                  {temples.length === 0 ? (
+                  {v.permanentlyDead ? (
+                    <div className="text-[10.5px] font-semibold text-rose-400">
+                      Morte Definitiva — a alma não pode mais retornar.
+                    </div>
+                  ) : temples.length === 0 ? (
                     <div className="text-[10.5px] text-amber-200">
                       Construa um templo para ressuscitar.
                     </div>
@@ -780,16 +908,22 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
                     <div className="grid grid-cols-2 gap-1.5">
                       {temples.map((t) => {
                         const def = BUILDINGS[t.defId];
-                        const cost = def.resurrectCost!;
+                        const isHc = !!DIFFICULTIES[gameState.difficulty].requiresResurrectRoll;
+                        const templeBonus =
+                          def.deity === 'fenix' ? 2 : def.deity === 'solaris' || def.deity === 'noctra' ? 1 : 0;
                         return (
                           <button
                             key={t.id}
                             onClick={() => onResurrect(v.id, t.id)}
-                            className="px-2 py-1 border text-[10.5px] text-left transition-colors bg-amber-900/45 border-amber-400/50 hover:bg-amber-800/60 text-[#f5e7c4] cursor-pointer"
+                            className={`px-2 py-1 border text-[10.5px] text-left transition-colors cursor-pointer ${
+                              isHc
+                                ? 'bg-rose-950/60 border-rose-400/55 hover:bg-rose-900/70 text-rose-100'
+                                : 'bg-amber-900/45 border-amber-400/50 hover:bg-amber-800/60 text-[#f5e7c4]'
+                            }`}
                           >
                             <div className="font-semibold truncate">{def.shortName}</div>
-                            <div className="font-mono-num text-[10px]">
-                              {cost.gold}o · {cost.essence}e
+                            <div className="text-[9.5px] font-mono-num text-amber-200/90">
+                              {isHc ? `Rolar d20 (+${templeBonus})` : 'Grátis'}
                             </div>
                           </button>
                         );

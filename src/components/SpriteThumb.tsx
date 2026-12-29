@@ -7,6 +7,7 @@ interface BuildingThumbProps {
   size?: number;
   className?: string;
   bannerColor?: string;
+  mergeTier?: number;
 }
 
 export const BuildingSpriteThumb: React.FC<BuildingThumbProps> = ({
@@ -14,6 +15,7 @@ export const BuildingSpriteThumb: React.FC<BuildingThumbProps> = ({
   size = 44,
   className = '',
   bannerColor,
+  mergeTier = 1,
 }) => {
   const ref = useRef<HTMLCanvasElement | null>(null);
 
@@ -22,7 +24,7 @@ export const BuildingSpriteThumb: React.FC<BuildingThumbProps> = ({
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const sp = getBuildingSprite(defId);
+    const sp = getBuildingSprite(defId, mergeTier);
     canvas.width = size;
     canvas.height = size;
     ctx.clearRect(0, 0, size, size);
@@ -42,7 +44,7 @@ export const BuildingSpriteThumb: React.FC<BuildingThumbProps> = ({
       ctx.lineWidth = 1;
       ctx.strokeRect(9, 6, Math.round(size * 0.18), Math.round(size * 0.11));
     }
-  }, [defId, size, bannerColor]);
+  }, [defId, size, bannerColor, mergeTier]);
 
   return (
     <canvas

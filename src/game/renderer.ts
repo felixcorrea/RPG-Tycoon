@@ -907,7 +907,20 @@ export function renderWorld(
         ctx.beginPath();
         ctx.ellipse(sx + 2, sy + 4, 24, 11, 0, 0, Math.PI * 2);
         ctx.fill();
-        drawSprite(ctx, getBuildingSprite(b.defId), sx, sy, PIXEL_SCALE);
+        drawSprite(ctx, getBuildingSprite(b.defId, b.mergeTier || 1), sx, sy, PIXEL_SCALE);
+        if ((b.mergeTier || 1) >= 2) {
+          const mt = Math.min(4, b.mergeTier || 1);
+          const badgeColor = mt === 2 ? '#8ed0f0' : mt === 3 ? '#f4c150' : '#df8cff';
+          ctx.fillStyle = 'rgba(20, 14, 10, 0.85)';
+          ctx.fillRect(Math.round(sx + 10), Math.round(sy - 4), 22, 11);
+          ctx.strokeStyle = badgeColor;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(Math.round(sx + 10), Math.round(sy - 4), 22, 11);
+          ctx.fillStyle = badgeColor;
+          ctx.font = '700 8px "JetBrains Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(`Nv${mt}`, sx + 21, sy + 4.5);
+        }
         if (b.bannerColor) {
           ctx.fillStyle = '#1b140d';
           ctx.fillRect(Math.round(sx - 20), Math.round(sy - 34), 2, 16);
@@ -1166,7 +1179,7 @@ export function pickEntityAtScreen(
   let spriteHit: BuildingInstance | null = null;
   let bestDepth = -Infinity;
   for (const b of state.buildings) {
-    const sp = getBuildingSprite(b.defId);
+    const sp = getBuildingSprite(b.defId, b.mergeTier || 1);
     const { sx, sy } = gridToIso(b.x, b.y, rot);
     const left = sx - sp.anchorX * PIXEL_SCALE;
     const right = left + sp.w * PIXEL_SCALE;

@@ -76,7 +76,7 @@ export interface HuntStats {
   duelTaxCollected: number;
 }
 
-export type Difficulty = 'easy' | 'normal' | 'hard';
+export type Difficulty = 'bebezinho' | 'easy' | 'normal' | 'hard' | 'hardcore';
 
 export type GameMode = 'TITLE' | 'PLAYING';
 
@@ -159,6 +159,10 @@ export interface DifficultyConfig {
   questRewardMult: number;
   feeToleranceMult: number;
   resourceScarcityLabel: string;
+  eventIntervalMult: number;
+  requiresResurrectRoll?: boolean;
+  resurrectDc?: number;
+  minimalStart?: boolean;
 }
 
 export interface DungeonUnlockReq {
@@ -213,6 +217,12 @@ export interface BuildingDef {
   woodYield?: number;
   defaultWoodWage?: number;
   woodDanger?: number;
+  workGoldYield?: number;
+  workMaterialsYield?: number;
+  workEssenceYield?: number;
+  defaultWorkWage?: number;
+  fairWage?: number;
+  workDanger?: number;
   passiveIntervalSec?: number;
   passiveGold?: number;
   passiveMaterials?: number;
@@ -221,6 +231,7 @@ export interface BuildingDef {
   servesMeal?: boolean;
   sellsFishingRod?: boolean;
   wildlifeBreedKind?: 'land' | 'fish';
+  minReputation?: number;
   accentColor: string;
 }
 
@@ -271,6 +282,9 @@ export interface BuildingInstance {
   bossLevelBonus?: number;
   treasureLevel?: number;
   trapLevel?: number;
+  hoardGold?: number;
+  lootBankGold?: number;
+  totalHeroGoldLooted?: number;
   // Customization
   bannerColor?: string;
   // Wood gathering settings (for bosque / floresta)
@@ -282,6 +296,9 @@ export interface BuildingInstance {
   totalProducedMaterials?: number;
   totalProducedEssence?: number;
   totalSpawnedWildlife?: number;
+  wildlifeLevel?: number;
+  // Universal building merge (1 = base, 2..4 = fused upgraded tiers)
+  mergeTier?: number;
   // Closed by monster event alert
   closedByEvent?: boolean;
   // Visual state
@@ -337,6 +354,8 @@ export interface MonsterUnit {
   stolenEssence?: number;
   buildingsClosedCount?: number;
   investedGold?: number;
+  lootedHeroGold?: number;
+  evolvedFromLoot?: number;
   customTint?: string;
 }
 
@@ -416,6 +435,7 @@ export interface Visitor {
   curses: Curse[];
   // Life & death
   alive: boolean;
+  permanentlyDead?: boolean;
   isFavorite?: boolean;
   resurrectionCount: number;
   diedAtDay: number | null;
@@ -522,6 +542,20 @@ export type SelectedEntity =
   | { type: 'tile'; x: number; y: number }
   | null;
 
+export interface ReputationBreakdown {
+  baseAndBuildings: number;
+  adventurersAndClears: number;
+  penalties: number;
+  closedPenalty: number;
+  bankruptPenalty: number;
+  deathPenalty: number;
+  monsterPenalty: number;
+  moodPenalty: number;
+  huntPenalty: number;
+  departurePenalty: number;
+  lowWagePenalty: number;
+}
+
 export interface GameState {
   version: number;
   parkName: string;
@@ -535,6 +569,9 @@ export interface GameState {
   resources: Resources;
   parkPrestige: number;
   parkRating: number; // 0..100
+  reputationBreakdown?: ReputationBreakdown;
+  bankruptDays?: number;
+  departuresCount?: number;
   gridSize: number;
   tiles: Tile[][];
   sectors: ExpansionSector[];
@@ -575,6 +612,8 @@ export interface UISnapshot {
   resources: Resources;
   parkPrestige: number;
   parkRating: number;
+  bankruptDays: number;
+  departuresCount: number;
   aliveCount: number;
   deadCount: number;
   favoriteCount: number;
@@ -601,4 +640,5 @@ export interface UISnapshot {
   huntStats: HuntStats;
   dailyUpkeep: number;
   materialGainPerDay: number;
+  reputationBreakdown?: ReputationBreakdown;
 }

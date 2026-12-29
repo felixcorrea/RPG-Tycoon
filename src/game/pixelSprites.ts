@@ -366,11 +366,105 @@ export function getTerrainSprite(kind: string): PixelSprite {
 // =========================================================================
 const buildingCache = new Map<string, PixelSprite>();
 
-export function getBuildingSprite(defId: string): PixelSprite {
-  const cached = buildingCache.get(defId);
+export function getBuildingSprite(defId: string, mergeTier = 1): PixelSprite {
+  const tier = Math.max(1, Math.min(4, Math.floor(mergeTier || 1)));
+  const cacheKey = `${defId}_t${tier}`;
+  const cached = buildingCache.get(cacheKey);
   if (cached) return cached;
 
   let sp: PixelSprite;
+
+  // Bespoke evolved sprites for merged bosque & floresta (tiers 2-4)
+  if (defId === 'bosque' && tier >= 2) {
+    const p = new PixelPainter(48, 46);
+    const cx = 24;
+    const cy = 34;
+    const leafDark = tier === 2 ? '#1f5e32' : tier === 3 ? '#1e5c4e' : '#2a5f28';
+    const leafMid = tier === 2 ? '#348a41' : tier === 3 ? '#2c8f73' : '#6ea832';
+    const leafHi = tier === 2 ? '#61c456' : tier === 3 ? '#5ad9ab' : '#ffd257';
+    // Dense clearing base
+    p.isoDiamond(cx, cy + 1, 18, 9, tier >= 4 ? '#788f3d' : '#587836', '#46612b');
+    p.ellipse(cx + 2, cy + 2, 8, 4, '#6b4d2e');
+    // Multiple thick trunks & lush canopy
+    p.rect(cx - 13, cy - 13, 4, 13, '#4f3118');
+    p.rect(cx - 3, cy - 16, 4, 16, '#5e3a1c');
+    p.rect(cx + 9, cy - 14, 4, 14, '#472a14');
+    p.ellipse(cx - 12, cy - 19, 8, 6.5, leafDark);
+    p.ellipse(cx - 13, cy - 22, 5, 4, leafHi);
+    p.ellipse(cx + 10, cy - 20, 7.5, 8.5, leafDark);
+    p.ellipse(cx + 9, cy - 24, 4.5, 5, leafHi);
+    p.ellipse(cx - 1, cy - 23, 9.5, 7, leafMid);
+    p.ellipse(cx - 3, cy - 26, 6, 4, leafHi);
+    if (tier >= 3) {
+      // Extra tall ancient center crown
+      p.ellipse(cx + 1, cy - 29, 7, 5, leafHi);
+      p.px(cx - 6, cy - 28, '#fff4b3');
+      p.px(cx + 7, cy - 27, '#fff4b3');
+    }
+    // Lumberjack hut / sawmill shed
+    p.isoBox(cx + 6, cy + 1, 6, 3, 6, '#b88850', '#8c6134', '#634321');
+    p.isoGable(cx + 6, cy - 5, 7, 3.5, 4.5, tier >= 3 ? '#7c3626' : '#6e4522', '#4a2d15', tier >= 3 ? '#a64d36' : '#8f5d32', '#331d0c', '#e0b354');
+    p.rect(cx + 4, cy - 2, 2, 3, '#24180e');
+    // Big neatly stacked firewood pile
+    for (let row = 0; row < Math.min(3, tier); row++) {
+      for (let i = 0; i < 4 - Math.floor(row / 2); i++) {
+        p.rect(cx - 13 + i * 3 + row, cy + 1 - row * 2, 3, 2, '#6b4423');
+        p.px(cx - 12 + i * 3 + row, cy + 1 - row * 2, '#e3be84');
+      }
+    }
+    // Chopping block + gleaming axe
+    p.rect(cx - 1, cy, 4, 4, '#6e4726');
+    p.line(cx + 1, cy - 1, cx + 4, cy - 7, '#8c5c32');
+    p.rect(cx - 1, cy - 4, 3, 2, tier >= 3 ? '#ffd86b' : '#d2e0eb');
+    p.outline('#162114');
+    sp = p.toSprite(cx, cy);
+    buildingCache.set(cacheKey, sp);
+    return sp;
+  }
+
+  if (defId === 'floresta' && tier >= 2) {
+    const p = new PixelPainter(54, 52);
+    const cx = 27;
+    const cy = 39;
+    const canopyDeep = tier === 2 ? '#164526' : tier === 3 ? '#134245' : '#2a4d19';
+    const canopyMid = tier === 2 ? '#236e36' : tier === 3 ? '#1f7a70' : '#4a8526';
+    const canopyLit = tier === 2 ? '#45b04f' : tier === 3 ? '#52e0c4' : '#ffe066';
+    // Ancient sacred ground
+    p.isoDiamond(cx, cy + 1, 20, 10, tier >= 4 ? '#4c6628' : '#2f542d', '#244222');
+    // Timber crane / stacked logs
+    for (let row = 0; row < 3; row++) {
+      for (let i = 0; i < 4; i++) {
+        p.rect(cx - 15 + i * 3 + (row % 2), cy + 1 - row * 2, 3, 2, '#5c381c');
+        p.px(cx - 14 + i * 3 + (row % 2), cy + 1 - row * 2, '#e8c488');
+      }
+    }
+    // Massive ancestral trunks
+    p.rect(cx - 14, cy - 18, 5, 18, '#3f2612');
+    p.rect(cx - 2, cy - 24, 6, 24, '#4d2f17');
+    p.rect(cx + 10, cy - 20, 5, 20, '#3a2210');
+    // Lush layered canopies
+    p.ellipse(cx - 12, cy - 22, 10, 8, canopyDeep);
+    p.ellipse(cx + 11, cy - 24, 10, 8.5, canopyDeep);
+    p.ellipse(cx + 1, cy - 29, 13, 10, canopyMid);
+    p.ellipse(cx - 2, cy - 33, 9, 6.5, canopyLit);
+    p.ellipse(cx + 6, cy - 26, 6.5, 5, canopyLit);
+    if (tier >= 3) {
+      p.ellipse(cx + 1, cy - 36, 6.5, 4.5, tier >= 4 ? '#fff3a8' : '#96fff0');
+      p.px(cx - 11, cy - 25, tier >= 4 ? '#ffe066' : '#a8fff3');
+      p.px(cx + 12, cy - 27, tier >= 4 ? '#ffe066' : '#a8fff3');
+      p.px(cx - 3, cy - 12, '#ffe066');
+      p.px(cx + 3, cy - 9, '#a8fff3');
+    }
+    // Fortified grand sawmill lodge
+    p.isoBox(cx + 6, cy + 2, 7.5, 4, 8, '#c29055', '#966938', '#6b4924');
+    p.isoGable(cx + 6, cy - 6, 8.5, 4.5, 6, tier >= 3 ? '#7d2f24' : '#5e391b', '#3d2410', tier >= 3 ? '#ad4434' : '#855228', '#291608', '#f0c45c');
+    p.rect(cx + 4, cy - 3, 3, 5, '#1e140c');
+    p.px(cx + 9, cy - 3, '#ffcf66'); // lantern
+    p.outline('#101d12');
+    sp = p.toSprite(cx, cy);
+    buildingCache.set(cacheKey, sp);
+    return sp;
+  }
 
   switch (defId) {
     case 'portao_real': {
@@ -1572,7 +1666,67 @@ export function getBuildingSprite(defId: string): PixelSprite {
     }
   }
 
-  buildingCache.set(defId, sp);
+  // Universal merge-tier evolution visual upgrade for all buildings (tier >= 2)
+  if (tier >= 2) {
+    const padX = 6;
+    const padTop = 8;
+    const padBottom = 4;
+    const nw = sp.w + padX * 2;
+    const nh = sp.h + padTop + padBottom;
+    const c = document.createElement('canvas');
+    c.width = nw;
+    c.height = nh;
+    const ctx = c.getContext('2d')!;
+    ctx.imageSmoothingEnabled = false;
+
+    const rimColor = tier === 2 ? '#8ed0f0' : tier === 3 ? '#f4c150' : '#df8cff';
+    const gemColor = tier === 2 ? '#e6f8ff' : tier === 3 ? '#fff6b8' : '#ffe3ff';
+    const baseDark = tier === 2 ? '#2c4857' : tier === 3 ? '#594218' : '#4a2359';
+
+    // Subtle reinforced pedestal aura under building footprint
+    const ax = sp.anchorX + padX;
+    const ay = sp.anchorY + padTop;
+    ctx.save();
+    ctx.globalAlpha = tier === 2 ? 0.35 : tier === 3 ? 0.45 : 0.55;
+    ctx.fillStyle = rimColor;
+    ctx.beginPath();
+    ctx.ellipse(ax, ay + 1, Math.max(12, Math.floor(sp.w * 0.42)), Math.max(5, Math.floor(sp.h * 0.17)), 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Draw original handcrafted sprite
+    ctx.drawImage(sp.canvas, padX, padTop);
+
+    // Side upgrade banner poles (distinct silhouette at tier >= 2)
+    const bannerH = tier >= 4 ? 13 : tier === 3 ? 11 : 9;
+    ctx.fillStyle = '#241a10';
+    ctx.fillRect(padX + 1, ay - bannerH - 2, 2, bannerH + 2);
+    ctx.fillRect(nw - padX - 3, ay - bannerH - 2, 2, bannerH + 2);
+    ctx.fillStyle = rimColor;
+    ctx.fillRect(padX + 3, ay - bannerH - 1, 4, 4);
+    ctx.fillRect(nw - padX - 7, ay - bannerH - 1, 4, 4);
+    ctx.fillStyle = gemColor;
+    ctx.fillRect(padX + 4, ay - bannerH, 2, 2);
+    ctx.fillRect(nw - padX - 6, ay - bannerH, 2, 2);
+
+    // Tier crown pips centered near top of roof
+    const stars = tier - 1;
+    const totalW = stars * 5 - 1;
+    const sx0 = Math.round(ax - totalW / 2);
+    const sy0 = Math.max(1, padTop - 5);
+    for (let i = 0; i < stars; i++) {
+      ctx.fillStyle = baseDark;
+      ctx.fillRect(sx0 + i * 5 - 1, sy0 - 1, 5, 5);
+      ctx.fillStyle = rimColor;
+      ctx.fillRect(sx0 + i * 5, sy0, 3, 3);
+      ctx.fillStyle = gemColor;
+      ctx.fillRect(sx0 + i * 5 + 1, sy0 + 1, 1, 1);
+    }
+
+    sp = { canvas: c, w: nw, h: nh, anchorX: ax, anchorY: ay };
+  }
+
+  buildingCache.set(cacheKey, sp);
   return sp;
 }
 

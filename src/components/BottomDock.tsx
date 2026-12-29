@@ -113,7 +113,10 @@ export const BottomDock: React.FC<BottomDockProps> = ({
             const isSelected = tool === 'build' && selectedBuildId === defId && !selectedMonsterKind;
             const dungeonStatus =
               def.category === 'dungeon' ? getDungeonUnlockStatus(gameState, defId) : null;
-            const locked = dungeonStatus ? !dungeonStatus.unlocked : false;
+            const dungeonLocked = dungeonStatus ? !dungeonStatus.unlocked : false;
+            const repReq = def.minReputation || 0;
+            const repLocked = repReq > 0 && gameState.parkPrestige < repReq;
+            const locked = dungeonLocked || repLocked;
 
             return (
               <button
@@ -152,14 +155,23 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                 </div>
 
                 <div className="mt-2 pt-1.5 border-t border-amber-500/15 text-[10.5px] font-mono-num">
-                  {locked && dungeonStatus ? (
+                  {dungeonLocked && dungeonStatus ? (
                     <span className="text-amber-300 block leading-tight">
                       {dungeonStatus.reqLabel} ({dungeonStatus.currentClears}/{dungeonStatus.neededClears})
                     </span>
-                  ) : (
-                    <span className={affordable ? 'text-[#f0cc75]' : 'text-rose-300'}>
-                      {cost.gold}o · {cost.materials}m{cost.essence > 0 ? ` · ${cost.essence}e` : ''}
+                  ) : repLocked ? (
+                    <span className="text-rose-300 block leading-tight">
+                      Req. {repReq} rep. (atual: {gameState.parkPrestige})
                     </span>
+                  ) : (
+                    <div className="flex items-center justify-between gap-1">
+                      <span className={affordable ? 'text-[#f0cc75]' : 'text-rose-300'}>
+                        {cost.gold}o · {cost.materials}m{cost.essence > 0 ? ` · ${cost.essence}e` : ''}
+                      </span>
+                      {def.upkeepPerDay > 0 && (
+                        <span className="text-[9.5px] text-[#b9a88e]">-{def.upkeepPerDay}o/d</span>
+                      )}
+                    </div>
                   )}
                 </div>
               </button>

@@ -16,6 +16,7 @@ import {
   hasSavedGame,
   loadSavedGame,
   makeSnapshot,
+  mergeBuildings,
   moveEventQueueItem,
   placeBuilding,
   placeMonster,
@@ -43,6 +44,7 @@ import {
   upgradeDungeon,
   upgradeMonsterGear,
   upgradeMonsterLevel,
+  upgradeWildlifeBuilding,
   upgradeMonsterPack,
 } from './game/engine';
 import {
@@ -429,6 +431,10 @@ export default function App() {
     if (toolRef.current === 'build' && selectedBuildIdRef.current) {
       const res = placeBuilding(s, selectedBuildIdRef.current, x, y);
       if (res.ok) {
+        if (res.merged && res.building) {
+          showToast(`Fusão automática! Nv.${res.building.mergeTier || 2}.`);
+          setSelectedEntity({ type: 'building', id: res.building.id });
+        }
         syncSnapshot();
         saveGame(s);
       } else if (res.reason) {
@@ -604,7 +610,7 @@ export default function App() {
     const res = resurrectVisitor(stateRef.current, visitorId, templeId);
     showToast(res.message);
     syncSnapshot();
-    if (res.ok) saveGame(stateRef.current);
+    saveGame(stateRef.current);
   };
 
   const handleExpandSector = (sectorId: string) => {
@@ -752,6 +758,24 @@ export default function App() {
 
   const handleSetBuildingBannerColor = (buildingId: string, color?: string) => {
     if (setBuildingBannerColor(stateRef.current, buildingId, color)) {
+      syncSnapshot();
+      saveGame(stateRef.current);
+    }
+  };
+
+  const handleMergeBuilding = (buildingId: string, neighborId?: string) => {
+    const res = mergeBuildings(stateRef.current, buildingId, neighborId);
+    showToast(res.message);
+    if (res.ok) {
+      syncSnapshot();
+      saveGame(stateRef.current);
+    }
+  };
+
+  const handleUpgradeWildlife = (buildingId: string) => {
+    const res = upgradeWildlifeBuilding(stateRef.current, buildingId);
+    showToast(res.message);
+    if (res.ok) {
       syncSnapshot();
       saveGame(stateRef.current);
     }
@@ -909,6 +933,8 @@ export default function App() {
             onSetBuildingBannerColor={handleSetBuildingBannerColor}
             onSetMonsterTint={handleSetMonsterTint}
             onUpgradeDungeon={handleUpgradeDungeon}
+            onMergeBuilding={handleMergeBuilding}
+            onUpgradeWildlife={handleUpgradeWildlife}
           />
 
           <LedgerDrawer

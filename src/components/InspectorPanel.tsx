@@ -20,13 +20,16 @@ import {
   ATTR_ORDER,
   ATTR_SHORT,
   BUILDINGS,
+  DIFFICULTIES,
   DUNGEON_ORDER,
   MONSTER_DEFS,
 } from '../game/catalog';
 import {
   canAfford,
+  findMergeCandidate,
   getAttrMod,
   getBuildingDisplayName,
+  getBuildingEffectiveStats,
   getDungeonEffectiveStats,
   getDungeonUnlockStatus,
   getDungeonUpgradeCosts,
@@ -34,6 +37,7 @@ import {
   getMonsterPower,
   getMonsterUpgradeCosts,
   getSectorCost,
+  getWildlifeUpgradeCost,
   getWoodInterestLabel,
   hasAdjacentWater,
   isSectorAvailable,
@@ -68,6 +72,8 @@ interface InspectorPanelProps {
   onSetBuildingBannerColor: (buildingId: string, color?: string) => void;
   onSetMonsterTint: (monsterId: string, color?: string) => void;
   onUpgradeDungeon: (buildingId: string, kind: 'floor' | 'boss' | 'treasure' | 'trap') => void;
+  onMergeBuilding: (buildingId: string, neighborId?: string) => void;
+  onUpgradeWildlife: (buildingId: string) => void;
 }
 
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
@@ -95,6 +101,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onSetBuildingBannerColor,
   onSetMonsterTint,
   onUpgradeDungeon,
+  onMergeBuilding,
+  onUpgradeWildlife,
 }) => {
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState('');
@@ -413,49 +421,75 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </div>
           </div>
 
-          {/* Resurrection Panel if DEAD (paid by hero/party or debt!) */}
-          {!v.alive && (
-            <div className="p-2.5 bg-[#dfd0b0] border border-[#9c6a4a]/60 space-y-2">
-              <div className="flex items-center gap-1.5 font-semibold text-[#7a2323]">
-                <Skull className="w-4 h-4" />
-                <span>Aguardando Ressurreição</span>
-              </div>
-              <p className="text-[10.5px] text-[#5c4329]">
-                O custo sai do ouro do herói/bando; se faltar, vira <strong>dívida</strong> ao parque.
-              </p>
-              {builtTemples.length === 0 ? (
-                <p className="text-[11px] text-[#5c4329]">
-                  Construa um templo (Solaris, Sylvanis, Noctra ou Fênix) para ressuscitar heróis.
-                </p>
-              ) : (
-                <div className="space-y-1.5">
-                  {builtTemples.map((t) => {
-                    const def = BUILDINGS[t.defId];
-                    const cost = def.resurrectCost!;
-                    return (
-                      <button
-                        key={t.id}
-                        onClick={() => onResurrect(v.id, t.id)}
-                        className="w-full text-left px-2.5 py-1.5 border text-[11px] transition-colors bg-[#f7ebd1] border-[#8f6f3b] hover:bg-[#fff6e0] cursor-pointer"
-                      >
-                        <div className="font-semibold flex justify-between">
-                          <span>{def.shortName}</span>
-                          <span className="font-mono-num">
-                            {cost.gold}o · {cost.essence}e
-                          </span>
-                        </div>
-                        <div className="text-[10px] text-[#664f33]">
-                          {def.resurrectLevelLoss ? `-${def.resurrectLevelLoss} Nv.` : 'Mantém nível'}
-                          {def.resurrectPrestigeLoss ? ` · -${def.resurrectPrestigeLoss} prest.` : ' · sem perda'}
-                          {def.resurrectCurseChance ? ' · risco de maldição' : ''}
-                        </div>
-                      </button>
-                    );
-                  })}
+          {/* Resurrection Panel if DEAD */}
+          {!v.alive && (() => {
+            const diffCfg = DIFFICULTIES[gameState.difficulty];
+            const isHc = !!diffCfg.requiresResurrectRoll;
+            const conMod = getAttrMod(getEffectiveAttr(v, 'constituicao'));
+            return (
+              <div className={`p-2.5 border space-y-2 ${v.permanentlyDead ? 'bg-[#d9c3c3] border-[#7a2323]/70' : 'bg-[#dfd0b0] border-[#9c6a4a]/60'}`}>
+                <div className="flex items-center gap-1.5 font-semibold text-[#7a2323]">
+                  <Skull className="w-4 h-4" />
+                  <span>{v.permanentlyDead ? 'Morte Definitiva' : 'Aguardando Ressurreição'}</span>
                 </div>
-              )}
-            </div>
-          )}
+                {v.permanentlyDead ? (
+                  <p className="text-[10.5px] text-[#5c2121]">
+                    O ritual de ressurreição falhou no d20. A alma deste aventureiro partiu para sempre e não pode mais retornar.
+                  </p>
+                ) : (
+                  <>
+                    <p className="text-[10.5px] text-[#5c4329]">
+                      {isHc ? (
+                        <>
+                          <strong>Modo Hardcore:</strong> role <strong>d20 + CON ({conMod >= 0 ? `+${conMod}` : conMod}) + templo</strong> contra <strong>CD {diffCfg.resurrectDc ?? 12}</strong>. Falhar causa <strong>morte definitiva</strong>!
+                        </>
+                      ) : (
+                        <>
+                          Ressurreição <strong>gratuita</strong>! Como o herói perdeu todo o ouro para quem o derrotou, precisará trabalhar em minas, bosques ou canalizadores para recomeçar.
+                        </>
+                      )}
+                    </p>
+                    {builtTemples.length === 0 ? (
+                      <p className="text-[11px] text-[#5c4329]">
+                        Construa um templo (Solaris, Sylvanis, Noctra ou Fênix) para ressuscitar heróis.
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {builtTemples.map((t) => {
+                          const def = BUILDINGS[t.defId];
+                          const templeBonus =
+                            def.deity === 'fenix' ? 2 : def.deity === 'solaris' || def.deity === 'noctra' ? 1 : 0;
+                          return (
+                            <button
+                              key={t.id}
+                              onClick={() => onResurrect(v.id, t.id)}
+                              className={`w-full text-left px-2.5 py-1.5 border text-[11px] transition-colors cursor-pointer ${
+                                isHc
+                                  ? 'bg-[#f4dada] border-[#9e3c3c] hover:bg-[#fae8e8]'
+                                  : 'bg-[#f7ebd1] border-[#8f6f3b] hover:bg-[#fff6e0]'
+                              }`}
+                            >
+                              <div className="font-semibold flex justify-between">
+                                <span>{def.shortName}</span>
+                                <span className={`font-mono-num ${isHc ? 'text-[#7a2323]' : 'text-emerald-900'}`}>
+                                  {isHc ? `Rolar d20 (+${templeBonus})` : 'Grátis'}
+                                </span>
+                              </div>
+                              <div className="text-[10px] text-[#664f33]">
+                                {def.resurrectLevelLoss ? `-${def.resurrectLevelLoss} Nv.` : 'Mantém nível'}
+                                {def.resurrectPrestigeLoss ? ` · -${def.resurrectPrestigeLoss} prest.` : ' · sem perda'}
+                                {def.resurrectCurseChance ? ' · risco de maldição' : ''}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Equipment & Inventory */}
           <div className="pt-2 border-t border-[#b59761]/35 space-y-1">
@@ -617,6 +651,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
     const dStats = def.category === 'dungeon' ? getDungeonEffectiveStats(b) : null;
     const dCosts = def.category === 'dungeon' ? getDungeonUpgradeCosts(b) : null;
+    const eff = getBuildingEffectiveStats(gameState, b);
+    const mergeCandidate = findMergeCandidate(gameState, b);
+    const wlCost = def.wildlifeBreedKind ? getWildlifeUpgradeCost(b) : null;
+    const wlAffordable = wlCost ? canAfford(gameState.resources, wlCost) : false;
 
     return (
       <aside className="pointer-events-auto parchment-panel fixed top-16 left-3 max-h-[82vh] w-[316px] md:w-[336px] z-30 flex flex-col overflow-hidden">
@@ -691,10 +729,32 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           </div>
           <div className="flex items-center gap-3">
             <div className="border-2 border-[#8f6f3b] bg-[#d8c499] p-1 shrink-0 shadow-inner">
-              <BuildingSpriteThumb defId={b.defId} size={90} bannerColor={b.bannerColor} />
+              <BuildingSpriteThumb
+                defId={b.defId}
+                size={90}
+                bannerColor={b.bannerColor}
+                mergeTier={eff.mergeTier}
+              />
             </div>
             <div className="flex-1 space-y-1.5 text-[10.5px]">
-              <div className="font-semibold text-[#5c4528]">Cor do estandarte</div>
+              <div className="flex items-center justify-between gap-1">
+                <span className="font-semibold text-[#5c4528]">Cor do estandarte</span>
+                {!def.isSpecial && (
+                  <span
+                    className={`px-1.5 py-0.5 font-mono-num font-bold text-[9.5px] border ${
+                      eff.mergeTier >= 4
+                        ? 'bg-purple-900 text-fuchsia-200 border-fuchsia-400'
+                        : eff.mergeTier === 3
+                        ? 'bg-amber-900 text-amber-200 border-amber-400'
+                        : eff.mergeTier === 2
+                        ? 'bg-sky-900 text-sky-200 border-sky-400'
+                        : 'bg-[#e3d2ae] text-[#4a3720] border-[#8f6f3b]'
+                    }`}
+                  >
+                    Fusão Nv.{eff.mergeTier}/4
+                  </span>
+                )}
+              </div>
               <div className="flex flex-wrap gap-1 items-center">
                 <button
                   onClick={() => onSetBuildingBannerColor(b.id, undefined)}
@@ -717,7 +777,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               </div>
               {def.wildlifeBreedKind && (
                 <div className="text-emerald-950 font-semibold font-mono-num">
-                  Criados: {b.totalSpawnedWildlife || 0}
+                  Criados: {b.totalSpawnedWildlife || 0} · Nv.{eff.wildlifeLevel}
+                </div>
+              )}
+              {!def.isSpecial && (
+                <div className="text-[10px] text-[#5c462b] font-mono-num">
+                  Manutenção: <strong>{eff.upkeepPerDay}o/dia</strong>
                 </div>
               )}
             </div>
@@ -745,68 +810,157 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   {b.isOpen ? 'Aberto' : 'Reabrir Local'}
                 </button>
                 <div className="text-right font-mono-num text-[11px] text-[#5c462b]">
-                  Manutenção: {def.upkeepPerDay}o/dia
+                  Manut.: <strong>{eff.upkeepPerDay}o/dia</strong>
                 </div>
               </div>
 
-              {/* Fee control (hidden for wood-gathering sites which pay wages instead!) */}
-              {def.woodYield ? (
+              {/* Merge with adjacent identical building */}
+              {!def.isSpecial && eff.mergeTier < 4 && (
+                <div className="p-2 bg-[#efe2c4] border border-[#9c7d48]/55 flex items-center justify-between gap-2 text-[10.5px]">
+                  {mergeCandidate ? (
+                    <>
+                      <span className="text-[#3d2b16] leading-tight">
+                        Construção idêntica ao lado! Evoluir p/ <strong>Nv.{Math.min(4, Math.max(eff.mergeTier, mergeCandidate.mergeTier || 1) + 1)}</strong>.
+                      </span>
+                      <button
+                        onClick={() => onMergeBuilding(b.id, mergeCandidate.id)}
+                        className="px-2 py-1 bg-amber-700 hover:bg-amber-600 text-white font-semibold shrink-0 cursor-pointer"
+                      >
+                        Fundir
+                      </button>
+                    </>
+                  ) : (
+                    <span className="text-[#6b5437] leading-tight">
+                      Dica: construa outro(a) <strong>{def.shortName}</strong> adjacente para fundir automaticamente (Nv.{eff.mergeTier + 1}).
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {/* Loss alert for gold-earning buildings */}
+              {!def.woodYield && !def.passiveMaterials && !def.passiveEssence && !def.wildlifeBreedKind && eff.isLosingMoney && (
+                <div className="px-2 py-1 bg-rose-900/15 border border-rose-700/50 text-[10.5px] text-rose-950 font-semibold">
+                  ⚠ Dando prejuízo ({eff.netProfit}o). Ajuste a taxa ou reduza custos.
+                </div>
+              )}
+
+              {/* Wage control for ALL resource work buildings (bosque, floresta, mina_ouro, mina_gemas, canalizador_arcano) */}
+              {eff.isWorkBuilding ? (
                 <div className="pt-2 border-t border-[#b59761]/35 space-y-2">
                   <div>
                     <div className="flex justify-between items-center mb-1">
                       <span className="flex items-center gap-1 font-semibold">
                         <Trees className="w-3.5 h-3.5 text-emerald-800" />
-                        Pagamento por madeira
+                        Salário por turno
                       </span>
-                      <span className="font-mono-num font-bold">{b.woodWage ?? def.defaultWoodWage ?? 14} ouro</span>
+                      <span className={`font-mono-num font-bold ${eff.isLowWage ? 'text-rose-800' : 'text-emerald-950'}`}>
+                        {eff.workWage}o (justo: {eff.fairWage}o)
+                      </span>
                     </div>
                     <input
                       type="range"
                       min={0}
-                      max={40}
-                      value={b.woodWage ?? def.defaultWoodWage ?? 14}
+                      max={60}
+                      value={eff.workWage}
                       onChange={(e) => onSetWoodWage(b.id, Number(e.target.value))}
                       className="w-full accent-emerald-800 cursor-pointer"
                     />
-                    <div className="text-[10.5px] text-[#594326] mt-0.5 leading-snug">
-                      {getWoodInterestLabel(b.woodWage ?? def.defaultWoodWage ?? 14)}
+                    <div className={`text-[10.5px] mt-0.5 leading-snug ${eff.isLowWage ? 'text-rose-900 font-semibold' : 'text-[#594326]'}`}>
+                      {getWoodInterestLabel(eff.workWage, eff.fairWage)}
                     </div>
                   </div>
                   <div className="p-2 bg-[#dfd0b0] border border-[#9c7d48]/50 text-[11px] space-y-0.5">
+                    <div className="flex justify-between items-center gap-2">
+                      <span>Rendimento/turno (Nv.{eff.mergeTier})</span>
+                      <span className="font-mono-num font-bold text-emerald-900">
+                        {[
+                          eff.workGoldYield > 0 ? `+${eff.workGoldYield}o` : '',
+                          eff.workMaterialsYield > 0 ? `+${eff.workMaterialsYield}m` : '',
+                          eff.workEssenceYield > 0 ? `+${eff.workEssenceYield}e` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    </div>
+                    {eff.workGoldYield > 0 && (
+                      <div className="flex justify-between text-[10.5px]">
+                        <span>Saldo ouro/turno</span>
+                        <span className={`font-mono-num font-bold ${eff.workGoldYield - eff.workWage >= 0 ? 'text-emerald-900' : 'text-rose-800'}`}>
+                          {eff.workGoldYield - eff.workWage >= 0 ? '+' : ''}
+                          {eff.workGoldYield - eff.workWage}o
+                        </span>
+                      </div>
+                    )}
                     <div className="flex justify-between">
-                      <span>Rendimento por viagem</span>
-                      <span className="font-mono-num font-bold text-emerald-900">+{def.woodYield} mat.</span>
+                      <span>Salários pagos aqui</span>
+                      <span className="font-mono-num font-bold text-rose-900">{b.totalWagesPaid || 0}o</span>
                     </div>
-                    <div className="flex justify-between">
-                      <span>Total coletado aqui</span>
-                      <span className="font-mono-num font-bold">{b.woodGathered || 0} mat.</span>
-                    </div>
-                    <div className="text-[10.5px] text-[#6e3b24] pt-0.5">
-                      Risco de monstros fracos: {Math.round((def.woodDanger || 0) * 100)}%
-                    </div>
+                    {(def.workDanger || def.woodDanger) ? (
+                      <div className="text-[10.5px] text-[#6e3b24] pt-0.5">
+                        Risco de imprevisto: {Math.round((def.workDanger ?? def.woodDanger ?? 0) * 100)}%
+                      </div>
+                    ) : null}
                   </div>
+                  {def.passiveIntervalSec && (
+                    <div className="p-2 bg-[#dfd0b0]/80 border border-[#9c7d48]/40 text-[10.5px] space-y-0.5">
+                      <div className="font-semibold text-[#3b2b18]">
+                        Gotejamento passivo (a cada {eff.passiveIntervalSec}s)
+                      </div>
+                      <div className="flex flex-wrap gap-x-2.5 font-mono-num font-bold">
+                        {eff.passiveGold > 0 ? <span className="text-amber-900">+{eff.passiveGold}o</span> : null}
+                        {eff.passiveMaterials > 0 ? <span className="text-emerald-900">+{eff.passiveMaterials}m</span> : null}
+                        {eff.passiveEssence > 0 ? <span className="text-purple-900">+{eff.passiveEssence}e</span> : null}
+                      </div>
+                      <div className="text-[10px] text-[#5c462b] font-mono-num">
+                        Total extraído: {b.totalProducedGold || 0}o · {b.totalProducedMaterials || 0}m · {b.totalProducedEssence || 0}e
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : def.passiveIntervalSec ? (
                 <div className="pt-2 border-t border-[#b59761]/35 space-y-1.5">
                   <div className="p-2 bg-[#dfd0b0] border border-[#9c7d48]/50 text-[11px] space-y-1">
                     <div className="font-semibold text-[#3b2b18]">
-                      Produção automática (a cada {def.passiveIntervalSec}s)
+                      Produção automática (a cada {eff.passiveIntervalSec}s)
                     </div>
                     <div className="flex flex-wrap gap-x-3 gap-y-0.5 font-mono-num font-bold">
-                      {def.passiveGold ? <span className="text-amber-900">+{def.passiveGold} ouro</span> : null}
-                      {def.passiveMaterials ? <span className="text-emerald-900">+{def.passiveMaterials} mat.</span> : null}
-                      {def.passiveEssence ? <span className="text-purple-900">+{def.passiveEssence} ess.</span> : null}
+                      {eff.passiveGold > 0 ? <span className="text-amber-900">+{eff.passiveGold} ouro</span> : null}
+                      {eff.passiveMaterials > 0 ? <span className="text-emerald-900">+{eff.passiveMaterials} mat.</span> : null}
+                      {eff.passiveEssence > 0 ? <span className="text-purple-900">+{eff.passiveEssence} ess.</span> : null}
+                      {def.wildlifeBreedKind && (
+                        <span className="text-sky-900">
+                          Limite: {eff.wildlifeCap} · Raro: {Math.round(eff.elderChance * 100)}%
+                        </span>
+                      )}
                     </div>
                     <div className="pt-1 border-t border-[#9c7d48]/30 flex justify-between text-[10.5px]">
                       <span>Status</span>
                       <span className={b.isOpen ? 'text-emerald-900 font-semibold' : 'text-rose-800 font-bold'}>
-                        {b.isOpen ? `Próxima coleta em ${Math.ceil(b.prodTimer ?? def.passiveIntervalSec)}s` : 'Parado (fechado)'}
+                        {b.isOpen ? `Próxima coleta em ${Math.ceil(b.prodTimer ?? eff.passiveIntervalSec)}s` : 'Parado (fechado)'}
                       </span>
                     </div>
                     <div className="text-[10.5px] text-[#5c462b] font-mono-num">
                       Total extraído: {b.totalProducedGold || 0}o · {b.totalProducedMaterials || 0}m · {b.totalProducedEssence || 0}e
                     </div>
                   </div>
+                  {def.wildlifeBreedKind && wlCost && (
+                    <button
+                      disabled={!wlAffordable}
+                      onClick={() => onUpgradeWildlife(b.id)}
+                      className={`w-full px-2.5 py-1.5 border text-[10.5px] flex items-center justify-between gap-2 ${
+                        wlAffordable
+                          ? 'bg-emerald-800 hover:bg-emerald-700 text-white border-emerald-950 cursor-pointer'
+                          : 'bg-[#d8c8a8] border-[#9e8a69] text-[#5c4b34] opacity-75 cursor-not-allowed'
+                      }`}
+                    >
+                      <span className="font-semibold">
+                        Melhorar {def.wildlifeBreedKind === 'fish' ? 'Viveiro' : 'Criadouro'} (Nv.{eff.wildlifeLevel} → {eff.wildlifeLevel + 1})
+                      </span>
+                      <span className="font-mono-num shrink-0">
+                        {wlCost.gold}o · {wlCost.materials}m{wlCost.essence > 0 ? ` · ${wlCost.essence}e` : ''}
+                      </span>
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="pt-2 border-t border-[#b59761]/35">
@@ -848,13 +1002,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 <div>
                   <div className="text-[9.5px] text-[#6b5437]">Gastos</div>
                   <div className="font-mono-num font-bold text-rose-900">
-                    {(b.totalUpkeepPaid || 0) + (b.totalWagesPaid || 0)}o
+                    {eff.totalExpense}o
                   </div>
                 </div>
                 <div>
                   <div className="text-[9.5px] text-[#6b5437]">Dentro</div>
                   <div className="font-mono-num font-bold">
-                    {b.occupantIds.length}/{def.capacity}
+                    {b.occupantIds.length}/{eff.capacity}
                   </div>
                 </div>
               </div>
@@ -888,6 +1042,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               <div className="text-[10.5px] text-[#5c462b]">
                 Tempo: <strong>{Math.round(dStats.duration)}s</strong> · Armadilha CD {dStats.trapDc} · Espólio {dStats.rewardMin}–{dStats.rewardMax}o · +{dStats.essenceDrop}e
               </div>
+              {((b.hoardGold || 0) > 0 || (b.totalHeroGoldLooted || 0) > 0) && (
+                <div className="px-2 py-1 bg-amber-900/15 border border-amber-700/40 text-[10.5px] text-[#4d3312] font-mono-num">
+                  Tesouro de vítimas: <strong>{Math.round(b.hoardGold || 0)}o</strong> · Saqueado: {Math.round(b.totalHeroGoldLooted || 0)}o (evolução: {Math.round(b.lootBankGold || 0)}o)
+                </div>
+              )}
               <div className="pt-1.5 border-t border-[#9c7d48]/40 space-y-1">
                 <div className="text-[10.5px] font-bold text-[#4a3319]">Melhorias da Masmorra</div>
                 {(
@@ -979,7 +1138,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         onClick={() => onSelectEntity({ type: 'visitor', id: f.id })}
                         className="w-full text-left px-2 py-1 bg-black/5 hover:bg-black/15 flex justify-between cursor-pointer text-[11px]"
                       >
-                        <span className="font-medium text-[#7a2323] truncate">{f.name}</span>
+                        <span className="font-medium text-[#7a2323] truncate">
+                          {f.name}
+                          {f.permanentlyDead ? ' (Definitiva)' : ''}
+                        </span>
                         <span className="text-[#5c462b] font-mono-num shrink-0 ml-1">Nv.{f.level}</span>
                       </button>
                     ))}
@@ -1245,9 +1407,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 Espólio: {def.essenceDrop}e · {def.goldDrop * m.packSize}o p/ herói
               </div>
               <div className="text-[10.5px] text-[#6e501f] font-medium">
-                Ouro investido: <span className="font-mono-num font-bold">{investedGold}o</span>{' '}
+                Espólio acumulado: <span className="font-mono-num font-bold">{investedGold}o</span>{' '}
                 (dividido entre vivos)
               </div>
+              {(m.lootedHeroGold || 0) > 0 && (
+                <div className="text-[10px] text-rose-900 font-mono-num">
+                  Saqueou {Math.round(m.lootedHeroGold || 0)}o de heróis · {m.evolvedFromLoot || 0} evolução(ões)
+                </div>
+              )}
             </div>
             <button
               onClick={() => onFocusPos(m.x, m.y)}
