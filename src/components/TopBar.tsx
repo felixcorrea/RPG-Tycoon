@@ -2,8 +2,6 @@ import React, { useState } from 'react';
 import {
   BookOpen,
   Check,
-  Cloud,
-  CloudRain,
   Coins,
   Crown,
   FastForward,
@@ -14,16 +12,15 @@ import {
   Pencil,
   Play,
   RotateCcw,
+  Save,
   Skull,
-  Snowflake,
   Sparkles,
   Star,
-  Sun,
   Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { DIFFICULTIES, SEASONS, WEATHERS } from '../game/catalog';
+import { DIFFICULTIES, formatGold } from '../game/catalog';
 import { UISnapshot } from '../game/types';
 
 interface TopBarProps {
@@ -37,8 +34,10 @@ interface TopBarProps {
   onToggleAudioPanel: () => void;
   onTogglePause: () => void;
   onSetSpeed: (s: 1 | 2 | 3) => void;
-  onToggleLedger: (tab?: 'manage' | 'favorites' | 'progress' | 'parties' | 'fallen' | 'logs') => void;
+  onToggleLedger: (tab?: 'manage' | 'favorites' | 'progress' | 'parties' | 'fallen' | 'logs' | 'badges') => void;
   onRenamePark: (name: string) => void;
+  onOpenSaveModal: () => void;
+  onOpenRatingModal: () => void;
   onOpenMenu: () => void;
 }
 
@@ -55,6 +54,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onSetSpeed,
   onToggleLedger,
   onRenamePark,
+  onOpenSaveModal,
+  onOpenRatingModal,
   onOpenMenu,
 }) => {
   const diff = DIFFICULTIES[snapshot.difficulty];
@@ -115,11 +116,19 @@ export const TopBar: React.FC<TopBarProps> = ({
       {/* Zone 2: Read-Only Scarce Resources & Park Stats */}
       <div className="flex items-center gap-4 overflow-x-auto no-scrollbar text-xs md:text-sm">
         <div
-          className="flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          title="Ouro do parque (obtido apenas com taxas dos visitantes e missões)"
+          className={`flex items-center gap-1.5 whitespace-nowrap shrink-0 px-1.5 py-0.5 border ${
+            snapshot.resources.gold < 0
+              ? 'bg-rose-950/80 border-rose-400 text-rose-200'
+              : 'border-transparent text-[#f8e8c1]'
+          }`}
+          title={
+            snapshot.resources.gold < 0
+              ? 'SALDO NEGATIVO! Em -10.000 o parque entra em falência (Game Over).'
+              : 'Ouro do parque (taxas de entrada, instalações e missões)'
+          }
         >
-          <Coins className="w-4 h-4 text-amber-400" />
-          <span className="font-mono-num font-semibold text-[#f8e8c1]">{snapshot.resources.gold}</span>
+          <Coins className={`w-4 h-4 ${snapshot.resources.gold < 0 ? 'text-rose-400' : 'text-amber-400'}`} />
+          <span className="font-mono-num font-semibold">{formatGold(snapshot.resources.gold)}</span>
         </div>
 
         <div
@@ -175,41 +184,31 @@ export const TopBar: React.FC<TopBarProps> = ({
           <span className="font-mono-num">{snapshot.deadCount}</span>
         </button>
 
-        <div className="hidden md:flex items-center gap-1.5 whitespace-nowrap shrink-0" title="Prestígio e avaliação do parque">
+        <button
+          onClick={onOpenRatingModal}
+          className="flex items-center gap-1.5 whitespace-nowrap shrink-0 px-1.5 py-0.5 bg-black/25 hover:bg-amber-900/45 border border-amber-500/25 hover:border-amber-400/70 transition-colors cursor-pointer"
+          title="Clique para ver o cálculo da avaliação do parque e as impressões dos aventureiros"
+        >
           <Crown className="w-4 h-4 text-amber-300" />
-          <span className="font-mono-num text-[#f2dfae]">{snapshot.parkPrestige}</span>
-          <span className="text-[11px] text-[#b9a88b]">· {snapshot.parkRating}%</span>
-        </div>
+          <span className="font-mono-num text-[#f2dfae] hidden md:inline">{snapshot.parkPrestige}</span>
+          <span
+            className={`font-mono-num text-[11px] font-bold ${
+              snapshot.parkRating >= 68
+                ? 'text-emerald-300'
+                : snapshot.parkRating >= 45
+                ? 'text-amber-300'
+                : 'text-rose-300'
+            }`}
+          >
+            {snapshot.parkRating}%
+          </span>
+        </button>
 
         <div className="hidden lg:flex items-center gap-1.5 whitespace-nowrap shrink-0 text-[#d8c8a8]" title={`Dificuldade: ${diff.label}`}>
           <Flame className="w-3.5 h-3.5 text-orange-400" />
           <span className="font-mono-num text-xs">Dia {snapshot.day}</span>
           <span className="text-[11px] text-[#ab9b80]">· {diff.label}</span>
         </div>
-
-        {(() => {
-          const sDef = SEASONS[snapshot.season || 'primavera'];
-          const wDef = WEATHERS[snapshot.weather || 'sol'];
-          const wIcon =
-            snapshot.weather === 'neve' ? (
-              <Snowflake className="w-3.5 h-3.5 text-sky-200" />
-            ) : snapshot.weather === 'chuva' || snapshot.weather === 'tempestade' ? (
-              <CloudRain className="w-3.5 h-3.5 text-sky-300" />
-            ) : snapshot.weather === 'neblina' ? (
-              <Cloud className="w-3.5 h-3.5 text-stone-300" />
-            ) : (
-              <Sun className="w-3.5 h-3.5 text-amber-300" />
-            );
-          return (
-            <div
-              className="hidden xl:flex items-center gap-1 whitespace-nowrap shrink-0 px-1.5 py-0.5 bg-black/35 border border-amber-500/20 text-[11px] text-[#e6d5b3]"
-              title={`${sDef.label}: ${sDef.effectLabel} | Clima: ${wDef.label} (${wDef.effectLabel})`}
-            >
-              {wIcon}
-              <span>{sDef.shortLabel}</span>
-            </div>
-          );
-        })()}
       </div>
 
       {/* Zone 3: Speed & Primary Controls */}
@@ -252,6 +251,15 @@ export const TopBar: React.FC<TopBarProps> = ({
             <FastForward className="w-3.5 h-3.5" />
           </button>
         </div>
+
+        <button
+          onClick={onOpenSaveModal}
+          title="Salvar / Carregar / Exportar jogo"
+          className="flex items-center gap-1 px-2 py-1.5 text-xs font-medium border bg-black/35 border-[#7a5b30] text-[#f0dfb8] hover:bg-amber-900/40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <Save className="w-3.5 h-3.5 text-emerald-300" />
+          <span className="hidden lg:inline">Salvar</span>
+        </button>
 
         <button
           onClick={() => onToggleLedger('manage')}

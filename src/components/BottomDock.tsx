@@ -16,6 +16,7 @@ import {
   Tent,
   Trash2,
   Trees,
+  X,
 } from 'lucide-react';
 import {
   BUILDABLE_BY_CATEGORY,
@@ -25,7 +26,9 @@ import {
   PATH_COST,
   SAND_COST,
   WATER_COST,
+  formatGold,
 } from '../game/catalog';
+import { GoldAmount } from './GoldAmount';
 import {
   canAfford,
   getBuildingCost,
@@ -102,92 +105,110 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   ];
 
   return (
-    <div className="pointer-events-none fixed bottom-3 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2 max-w-[96vw]">
-      {/* Category build popover strip */}
+    <div className="pointer-events-none fixed bottom-2 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 w-full max-w-[98vw] px-2">
+      {/* Category lateral/drawer popover panel with explicit X close button */}
       {activeCategory && activeCategory !== 'monster' && (
-        <div className="pointer-events-auto wood-panel px-3 py-2.5 flex items-stretch gap-2 overflow-x-auto max-w-[94vw]">
-          {BUILDABLE_BY_CATEGORY[activeCategory].map((defId) => {
-            const def = BUILDINGS[defId];
-            if (!def) return null;
-            const cost = getBuildingCost(def, gameState.difficulty);
-            const affordable = canAfford(gameState.resources, cost);
-            const isSelected = tool === 'build' && selectedBuildId === defId && !selectedMonsterKind;
-            const dungeonStatus =
-              def.category === 'dungeon' ? getDungeonUnlockStatus(gameState, defId) : null;
-            const dungeonLocked = dungeonStatus ? !dungeonStatus.unlocked : false;
-            const repReq = def.minReputation || 0;
-            const repLocked = repReq > 0 && gameState.parkPrestige < repReq;
-            const locked = dungeonLocked || repLocked;
+        <div className="pointer-events-auto wood-panel w-full max-w-[1180px] flex flex-col gap-1.5 px-3 py-2">
+          <div className="flex items-center justify-between border-b border-amber-500/20 pb-1">
+            <span className="font-display text-xs font-bold tracking-wide text-[#f4d996] uppercase flex items-center gap-1.5">
+              {CAT_ICONS[activeCategory]}
+              {BUILDING_CATEGORY_LABELS[activeCategory]}
+            </span>
+            <button
+              type="button"
+              onClick={() => onSelectCategory(null)}
+              title="Fechar menu (Esc)"
+              className="p-1 text-[#d4bfa0] hover:text-white hover:bg-white/10 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex items-stretch gap-2 overflow-x-auto pb-1">
+            {BUILDABLE_BY_CATEGORY[activeCategory].map((defId) => {
+              const def = BUILDINGS[defId];
+              if (!def) return null;
+              const cost = getBuildingCost(def, gameState.difficulty);
+              const affordable = canAfford(gameState.resources, cost);
+              const isSelected = tool === 'build' && selectedBuildId === defId && !selectedMonsterKind;
+              const dungeonStatus =
+                def.category === 'dungeon' ? getDungeonUnlockStatus(gameState, defId) : null;
+              const dungeonLocked = dungeonStatus ? !dungeonStatus.unlocked : false;
+              const repReq = def.minReputation || 0;
+              const repLocked = repReq > 0 && gameState.parkPrestige < repReq;
+              const locked = dungeonLocked || repLocked;
 
-            return (
-              <button
-                key={defId}
-                onClick={() => !locked && onSelectBuild(defId)}
-                disabled={locked}
-                className={`flex flex-col justify-between text-left px-3 py-2 border transition-colors min-w-[162px] max-w-[186px] shrink-0 ${
-                  locked
-                    ? 'bg-black/35 border-stone-700/60 opacity-75 cursor-not-allowed'
-                    : isSelected
-                    ? 'bg-amber-800/75 border-amber-400 text-white cursor-pointer'
-                    : affordable
-                    ? 'bg-black/30 border-amber-500/20 hover:bg-amber-900/35 hover:border-amber-400/50 cursor-pointer'
-                    : 'bg-black/30 border-rose-500/25 opacity-80 cursor-pointer'
-                }`}
-              >
-                <div>
-                  <div className="flex items-start gap-2">
-                    <div className="bg-black/35 border border-amber-500/20 p-0.5 shrink-0">
-                      <BuildingSpriteThumb defId={defId} size={40} />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="font-semibold text-xs text-[#f6e8c8] truncate">
-                          {def.shortName}
-                        </span>
-                        {locked && <Lock className="w-3.5 h-3.5 text-amber-300/80 shrink-0" />}
+              return (
+                <button
+                  key={defId}
+                  onClick={() => !locked && onSelectBuild(defId)}
+                  disabled={locked}
+                  className={`flex flex-col justify-between text-left px-2.5 py-2 border transition-colors min-w-[158px] max-w-[184px] shrink-0 ${
+                    locked
+                      ? 'bg-black/35 border-stone-700/60 opacity-75 cursor-not-allowed'
+                      : isSelected
+                      ? 'bg-amber-800/75 border-amber-400 text-white cursor-pointer'
+                      : affordable
+                      ? 'bg-black/30 border-amber-500/20 hover:bg-amber-900/35 hover:border-amber-400/50 cursor-pointer'
+                      : 'bg-black/30 border-rose-500/25 opacity-80 cursor-pointer'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-start gap-2">
+                      <div className="bg-black/35 border border-amber-500/20 p-0.5 shrink-0">
+                        <BuildingSpriteThumb defId={defId} size={38} />
                       </div>
-                      <p className="text-[10.5px] text-[#c7b79b] leading-snug mt-0.5 line-clamp-2">
-                        {def.category === 'dungeon' && def.floors
-                          ? `${def.floors} andares · ${def.bossName}`
-                          : def.description}
-                      </p>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-semibold text-xs text-[#f6e8c8] truncate">
+                            {def.shortName}
+                          </span>
+                          {locked && <Lock className="w-3.5 h-3.5 text-amber-300/80 shrink-0" />}
+                        </div>
+                        <p className="text-[10.5px] text-[#c7b79b] leading-snug mt-0.5 line-clamp-2">
+                          {def.category === 'dungeon' && def.floors
+                            ? `${def.floors} andares · ${def.bossName}`
+                            : def.description}
+                        </p>
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                <div className="mt-2 pt-1.5 border-t border-amber-500/15 text-[10.5px] font-mono-num">
-                  {dungeonLocked && dungeonStatus ? (
-                    <span className="text-amber-300 block leading-tight">
-                      {dungeonStatus.reqLabel} ({dungeonStatus.currentClears}/{dungeonStatus.neededClears})
-                    </span>
-                  ) : repLocked ? (
-                    <span className="text-rose-300 block leading-tight">
-                      Req. {repReq} rep. (atual: {gameState.parkPrestige})
-                    </span>
-                  ) : (
-                    <div className="flex items-center justify-between gap-1">
-                      <span className={affordable ? 'text-[#f0cc75]' : 'text-rose-300'}>
-                        {cost.gold}o · {cost.materials}m{cost.essence > 0 ? ` · ${cost.essence}e` : ''}
+                  <div className="mt-2 pt-1.5 border-t border-amber-500/15 text-[10.5px] font-mono-num">
+                    {dungeonLocked && dungeonStatus ? (
+                      <span className="text-amber-300 block leading-tight">
+                        {dungeonStatus.reqLabel} ({dungeonStatus.currentClears}/{dungeonStatus.neededClears})
                       </span>
-                      {def.upkeepPerDay > 0 && (
-                        <span className="text-[9.5px] text-[#b9a88e]">-{def.upkeepPerDay}o/d</span>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </button>
-            );
-          })}
+                    ) : repLocked ? (
+                      <span className="text-rose-300 block leading-tight">
+                        Req. {repReq} rep. (atual: {gameState.parkPrestige})
+                      </span>
+                    ) : (
+                      <div className="flex items-center justify-between gap-1 flex-wrap">
+                        <span className={`inline-flex items-center gap-1 ${affordable ? 'text-[#f0cc75]' : 'text-rose-300'}`}>
+                          <GoldAmount value={cost.gold} iconClassName="w-3 h-3 text-amber-400" />
+                          <span>· {cost.materials}m{cost.essence > 0 ? ` · ${cost.essence}e` : ''}</span>
+                        </span>
+                        {def.upkeepPerDay > 0 && (
+                          <span className="text-[9.5px] text-[#b9a88e]">-{formatGold(def.upkeepPerDay)}/d</span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 
-      {/* Monsters popover strip */}
+      {/* Monsters popover panel with explicit X close button */}
       {activeCategory === 'monster' && (
-        <div className="pointer-events-auto wood-panel px-3 py-2.5 flex flex-col gap-2 max-w-[94vw]">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pb-2 border-b border-amber-500/20 text-[10.5px] text-[#e6d5b3]">
-            <span className="font-semibold text-rose-200 uppercase tracking-wide">
-              Força na chegada:
-            </span>
+        <div className="pointer-events-auto wood-panel w-full max-w-[1180px] px-3 py-2 flex flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-amber-500/20 text-[10.5px] text-[#e6d5b3]">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <span className="font-semibold text-rose-200 uppercase tracking-wide">
+                Força na chegada:
+              </span>
             {(
               [
                 {
@@ -266,9 +287,18 @@ export const BottomDock: React.FC<BottomDockProps> = ({
             <span className="text-[10px] text-amber-300/85">
               Sem limite · ouro investido vai p/ sobreviventes
             </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onSelectCategory(null)}
+              title="Fechar menu (Esc)"
+              className="p-1 text-[#d4bfa0] hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
 
-          <div className="flex items-stretch gap-2 overflow-x-auto max-w-[92vw]">
+          <div className="flex items-stretch gap-2 overflow-x-auto pb-1">
             {monsterKinds.map((kind) => {
               const def = MONSTER_DEFS[kind];
               const cost = getMonsterSpawnCost(kind, monsterSpawnConfig);
@@ -318,7 +348,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                             : 'text-emerald-300'
                         }`}
                       >
-                        {isCal ? 'CALAMIDADE · 2 cél.' : def.isAquatic ? 'Água' : def.isDesert ? 'Deserto' : 'Terra'} · Nv.{stats.level} · Pod.{stats.power}
+                        {isCal ? 'CALAMIDADE · 2 cél.' : def.isAquatic ? 'Água' : def.isDesert ? 'Deserto' : def.canFly ? 'Voador' : 'Terra'} · Nv.{stats.level} · Pod.{stats.power}
                       </div>
                       <p className="text-[10.5px] text-[#c7b79b] leading-snug mt-0.5 line-clamp-2">
                         {def.description}
@@ -326,9 +356,12 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                     </div>
                   </div>
                   <div className="mt-2 pt-1.5 border-t border-amber-500/15 text-[10.5px] font-mono-num">
-                    <span className={affordable ? 'text-[#f0cc75]' : 'text-rose-300'}>
-                      {cost.gold}o{cost.materials > 0 ? ` · ${cost.materials}m` : ''}
-                      {cost.essence > 0 ? ` · ${cost.essence}e` : ''}
+                    <span className={`inline-flex items-center gap-1 ${affordable ? 'text-[#f0cc75]' : 'text-rose-300'}`}>
+                      <GoldAmount value={cost.gold} iconClassName="w-3 h-3 text-amber-400" />
+                      <span>
+                        {cost.materials > 0 ? ` · ${cost.materials}m` : ''}
+                        {cost.essence > 0 ? ` · ${cost.essence}e` : ''}
+                      </span>
                     </span>
                   </div>
                 </button>
@@ -338,152 +371,156 @@ export const BottomDock: React.FC<BottomDockProps> = ({
         </div>
       )}
 
-      {/* Main RCT2-style bottom toolbar */}
-      <nav className="pointer-events-auto wood-panel px-2 py-1.5 flex items-center gap-1 overflow-x-auto max-w-[95vw]">
-        <button
-          onClick={() => {
-            onSelectCategory(null);
-            onSelectTool('inspect');
-          }}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            tool === 'inspect' && !activeCategory
-              ? 'bg-amber-700/85 text-white'
-              : 'text-[#e3d2b0] hover:bg-white/10'
-          }`}
-          title="Inspecionar visitantes, monstros e construções (Esc)"
-        >
-          <MousePointer2 className="w-4 h-4" />
-          <span className="hidden md:inline">Inspecionar</span>
-        </button>
+      {/* Main two-row responsive bottom toolbar (never clips at 1366x768, 1440x900, or mobile!) */}
+      <nav className="pointer-events-auto wood-panel px-2 py-1.5 flex flex-col gap-1 items-center max-w-[96vw]">
+        <div className="flex flex-wrap items-center justify-center gap-1">
+          <button
+            onClick={() => {
+              onSelectCategory(null);
+              onSelectTool('inspect');
+            }}
+            className={`flex items-center gap-1 px-2 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              tool === 'inspect' && !activeCategory
+                ? 'bg-amber-700/85 text-white'
+                : 'text-[#e3d2b0] hover:bg-white/10'
+            }`}
+            title="Inspecionar visitantes, monstros e construções (Esc)"
+          >
+            <MousePointer2 className="w-3.5 h-3.5" />
+            <span>Inspecionar</span>
+          </button>
 
-        <button
-          onClick={() => {
-            onSelectCategory(null);
-            onSelectTool('move');
-          }}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            tool === 'move'
-              ? 'bg-sky-700/90 text-white'
-              : 'text-[#d8ecff] hover:bg-white/10'
-          }`}
-          title="Mover / reposicionar aventureiros e instalações (M)"
-        >
-          <Move className="w-4 h-4" />
-          <span className="hidden md:inline">Mover</span>
-        </button>
+          <button
+            onClick={() => {
+              onSelectCategory(null);
+              onSelectTool('move');
+            }}
+            className={`flex items-center gap-1 px-2 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              tool === 'move'
+                ? 'bg-sky-700/90 text-white'
+                : 'text-[#d8ecff] hover:bg-white/10'
+            }`}
+            title="Mover / reposicionar aventureiros e instalações (M)"
+          >
+            <Move className="w-3.5 h-3.5" />
+            <span>Mover</span>
+          </button>
 
-        <button
-          onClick={() => {
-            onSelectCategory(null);
-            onSelectTool('path');
-          }}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            tool === 'path'
-              ? 'bg-amber-700/85 text-white'
-              : 'text-[#e3d2b0] hover:bg-white/10'
-          }`}
-          title={`Construir caminho de pedra (${PATH_COST.gold}o · ${PATH_COST.materials}m)`}
-        >
-          <Footprints className="w-4 h-4" />
-          <span className="hidden md:inline">Caminho</span>
-        </button>
+          <button
+            onClick={() => {
+              onSelectCategory(null);
+              onSelectTool('path');
+            }}
+            className={`flex items-center gap-1 px-2 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              tool === 'path'
+                ? 'bg-amber-700/85 text-white'
+                : 'text-[#e3d2b0] hover:bg-white/10'
+            }`}
+            title={`Construir caminho de pedra (${formatGold(PATH_COST.gold)} ouro · ${PATH_COST.materials}m)`}
+          >
+            <Footprints className="w-3.5 h-3.5" />
+            <span>Caminho</span>
+          </button>
 
-        <button
-          onClick={() => {
-            onSelectCategory(null);
-            onSelectTool('water');
-          }}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            tool === 'water'
-              ? 'bg-sky-700/85 text-white'
-              : 'text-[#e3d2b0] hover:bg-white/10'
-          }`}
-          title={`Escavar água / lago (${WATER_COST.gold}o)`}
-        >
-          <Droplets className="w-4 h-4" />
-          <span className="hidden md:inline">Água</span>
-        </button>
+          <button
+            onClick={() => {
+              onSelectCategory(null);
+              onSelectTool('water');
+            }}
+            className={`flex items-center gap-1 px-2 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              tool === 'water'
+                ? 'bg-sky-700/85 text-white'
+                : 'text-[#e3d2b0] hover:bg-white/10'
+            }`}
+            title={`Escavar água / lago (${formatGold(WATER_COST.gold)} ouro)`}
+          >
+            <Droplets className="w-3.5 h-3.5" />
+            <span>Água</span>
+          </button>
 
-        <button
-          onClick={() => {
-            onSelectCategory(null);
-            onSelectTool('sand');
-          }}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            tool === 'sand'
-              ? 'bg-amber-600/90 text-white'
-              : 'text-[#f0d8a0] hover:bg-white/10'
-          }`}
-          title={`Espalhar areia de deserto (${SAND_COST.gold}o)`}
-        >
-          <Sun className="w-4 h-4" />
-          <span className="hidden md:inline">Areia</span>
-        </button>
+          <button
+            onClick={() => {
+              onSelectCategory(null);
+              onSelectTool('sand');
+            }}
+            className={`flex items-center gap-1 px-2 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              tool === 'sand'
+                ? 'bg-amber-600/90 text-white'
+                : 'text-[#f0d8a0] hover:bg-white/10'
+            }`}
+            title={`Espalhar areia de deserto (${formatGold(SAND_COST.gold)} ouro)`}
+          >
+            <Sun className="w-3.5 h-3.5" />
+            <span>Areia</span>
+          </button>
 
-        <button
-          onClick={() => {
-            onSelectCategory(null);
-            onSelectTool('expand');
-          }}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            tool === 'expand'
-              ? 'bg-emerald-700/85 text-white'
-              : 'text-[#e3d2b0] hover:bg-white/10'
-          }`}
-          title="Expandir fronteiras do parque"
-        >
-          <Map className="w-4 h-4" />
-          <span className="hidden md:inline">Expandir</span>
-        </button>
+          <button
+            onClick={() => {
+              onSelectCategory(null);
+              onSelectTool('expand');
+            }}
+            className={`flex items-center gap-1 px-2 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              tool === 'expand'
+                ? 'bg-emerald-700/85 text-white'
+                : 'text-[#e3d2b0] hover:bg-white/10'
+            }`}
+            title="Expandir fronteiras do parque"
+          >
+            <Map className="w-3.5 h-3.5" />
+            <span>Expandir</span>
+          </button>
 
-        <button
-          onClick={() => {
-            onSelectCategory(null);
-            onSelectTool('demolish');
-          }}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            tool === 'demolish'
-              ? 'bg-rose-800/85 text-white'
-              : 'text-[#e3d2b0] hover:bg-white/10'
-          }`}
-          title="Demolir construção, caminho ou aterrar água (devolve 45%)"
-        >
-          <Trash2 className="w-4 h-4" />
-          <span className="hidden md:inline">Demolir</span>
-        </button>
+          <button
+            onClick={() => {
+              onSelectCategory(null);
+              onSelectTool('demolish');
+            }}
+            className={`flex items-center gap-1 px-2 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              tool === 'demolish'
+                ? 'bg-rose-800/85 text-white'
+                : 'text-[#e3d2b0] hover:bg-white/10'
+            }`}
+            title="Demolir construção, caminho ou aterrar água (devolve 45%)"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Demolir</span>
+          </button>
+        </div>
 
-        <span className="w-px h-5 bg-amber-500/25 mx-1 shrink-0" />
+        <div className="w-full h-px bg-amber-500/20" />
 
-        {categories.map((cat) => {
-          const isOpen = activeCategory === cat;
-          return (
-            <button
-              key={cat}
-              onClick={() => onSelectCategory(isOpen ? null : cat)}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                isOpen
-                  ? 'bg-amber-700/85 text-white'
-                  : 'text-[#e3d2b0] hover:bg-white/10'
-              }`}
-            >
-              {CAT_ICONS[cat]}
-              <span className="hidden sm:inline">{BUILDING_CATEGORY_LABELS[cat]}</span>
-            </button>
-          );
-        })}
+        <div className="flex flex-wrap items-center justify-center gap-1">
+          {categories.map((cat) => {
+            const isOpen = activeCategory === cat;
+            return (
+              <button
+                key={cat}
+                onClick={() => onSelectCategory(isOpen ? null : cat)}
+                className={`flex items-center gap-1 px-2.5 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  isOpen
+                    ? 'bg-amber-700/85 text-white'
+                    : 'text-[#e3d2b0] hover:bg-white/10'
+                }`}
+              >
+                {CAT_ICONS[cat]}
+                <span>{BUILDING_CATEGORY_LABELS[cat]}</span>
+              </button>
+            );
+          })}
 
-        <button
-          onClick={() => onSelectCategory(activeCategory === 'monster' ? null : 'monster')}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            activeCategory === 'monster'
-              ? 'bg-rose-800/85 text-white'
-              : 'text-[#f2c4bc] hover:bg-rose-900/35'
-          }`}
-          title="Comprar e posicionar monstros no parque"
-        >
-          <Skull className="w-4 h-4" />
-          <span className="hidden sm:inline">Monstros</span>
-        </button>
+          <button
+            onClick={() => onSelectCategory(activeCategory === 'monster' ? null : 'monster')}
+            className={`flex items-center gap-1 px-2.5 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeCategory === 'monster'
+                ? 'bg-rose-800/85 text-white'
+                : 'text-[#f2c4bc] hover:bg-rose-900/35'
+            }`}
+            title="Comprar e posicionar monstros no parque"
+          >
+            <Skull className="w-3.5 h-3.5" />
+            <span>Monstros</span>
+          </button>
+        </div>
       </nav>
     </div>
   );

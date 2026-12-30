@@ -1,4 +1,4 @@
-import { BUILDINGS, GRID_SIZE, MONSTER_DEFS, SEASONS, TILE_H, TILE_W } from './catalog';
+import { BUILDINGS, GRID_SIZE, MONSTER_DEFS, TILE_H, TILE_W } from './catalog';
 import {
   canMoveBuildingTo,
   canMoveVisitorTo,
@@ -6,6 +6,7 @@ import {
   canPlaceMonster,
   getBuildingDisplayName,
   getSectorCost,
+  hasAdjacentPath,
   isSectorAvailable,
 } from './engine';
 import {
@@ -561,26 +562,39 @@ function drawMonster(
           [9, 8],
         ];
 
+  const isFlying = !!m.canFly;
+  const flyLift = isFlying ? 18 + Math.sin(t * 4.2 + m.x) * 4 : 0;
+
   for (let i = 0; i < offsets.length; i++) {
     const [ox, oy] = offsets[i];
     if (!m.isAquatic) {
       const sw = isCal ? 46 : m.kind === 'dragao' ? 24 : 16;
       const sh = isCal ? 10 : 5;
-      ctx.fillStyle = isCal ? 'rgba(14, 6, 20, 0.45)' : 'rgba(18, 12, 12, 0.34)';
-      ctx.fillRect(Math.round(sx + ox - sw / 2), Math.round(sy + oy - 2), sw, sh);
+      ctx.fillStyle = isFlying
+        ? 'rgba(14, 18, 28, 0.24)'
+        : isCal
+        ? 'rgba(14, 6, 20, 0.45)'
+        : 'rgba(18, 12, 12, 0.34)';
+      const sScale = isFlying ? 0.78 : 1;
+      ctx.fillRect(
+        Math.round(sx + ox - (sw * sScale) / 2),
+        Math.round(sy + oy - 2),
+        Math.round(sw * sScale),
+        Math.max(3, Math.round(sh * sScale))
+      );
     }
     drawSprite(
       ctx,
       sp,
       sx + ox,
-      sy + oy - (i % 2 === 0 ? bob : -bob),
+      sy + oy - flyLift - (i % 2 === 0 ? bob : -bob),
       PIXEL_SCALE,
       m.facing < 0
     );
   }
 
-  // Crisp square pixel tag above monster (Calamity / Event badge + Level)
-  const tagY = Math.round(sy - (isCal ? 88 : 46));
+  // Crisp square pixel tag above monster (Calamity / Event / Flying badge + Level)
+  const tagY = Math.round(sy - flyLift - (isCal ? 88 : 46));
   const label = isCal
     ? `CALAMIDADE Nv.${m.level}`
     : m.isEvent
@@ -1018,7 +1032,7 @@ export function renderWorld(
         ctx.ellipse(sx + 2, sy + 4, 24, 11, 0, 0, Math.PI * 2);
         ctx.fill();
         drawSprite(ctx, getBuildingSprite(b.defId, b.mergeTier || 1), sx, sy, PIXEL_SCALE);
-        if ((b.mergeTier || 1) >= 2) {
+        if ((b.mergeTier || 1) >= 2 && def?.category !== 'decor') {
           const mt = Math.min(4, b.mergeTier || 1);
           const badgeColor = mt === 2 ? '#8ed0f0' : mt === 3 ? '#f4c150' : '#df8cff';
           ctx.fillStyle = 'rgba(20, 14, 10, 0.85)';
@@ -1045,23 +1059,28 @@ export function renderWorld(
         if (isHover && def) {
           const tileUnlocked = !!state.tiles[b.y]?.[b.x]?.unlocked;
           const closedTag = !b.isOpen && !def.isSpecial && def.category !== 'decor' ? ' (Fechada)' : '';
+          const noPathTag =
+            tileUnlocked && !def.isSpecial && def.category !== 'decor' && !hasAdjacentPath(state, b.x, b.y)
+              ? ' · Sem caminho'
+              : '';
           const moveTag =
             opts.tool === 'move' && b.defId !== 'portao_real'
               ? tileUnlocked
                 ? ' · Mover'
                 : ' · Setor bloqueado'
               : '';
-          const label = `${getBuildingDisplayName(b)}${closedTag}${moveTag}`;
+          const label = `${getBuildingDisplayName(b)}${closedTag}${noPathTag}${moveTag}`;
           ctx.font = '700 9.5px "JetBrains Mono", monospace';
           const tw = ctx.measureText(label).width + 10;
           const lx = Math.round(sx - tw / 2);
           const ly = Math.round(sy + 14);
           ctx.fillStyle = 'rgba(20, 14, 10, 0.88)';
           ctx.fillRect(lx, ly, Math.round(tw), 15);
-          ctx.strokeStyle = closedTag || (!tileUnlocked && opts.tool === 'move') ? '#ff6b54' : opts.tool === 'move' ? '#7fe0ff' : '#ffe87a';
+          const warn = !!closedTag || !!noPathTag || (!tileUnlocked && opts.tool === 'move');
+          ctx.strokeStyle = warn ? '#ff6b54' : opts.tool === 'move' ? '#7fe0ff' : '#ffe87a';
           ctx.lineWidth = 1;
           ctx.strokeRect(lx, ly, Math.round(tw), 15);
-          ctx.fillStyle = closedTag || (!tileUnlocked && opts.tool === 'move') ? '#ffd0c7' : '#fff5cf';
+          ctx.fillStyle = warn ? '#ffd0c7' : '#fff5cf';
           ctx.textAlign = 'center';
           ctx.fillText(label, sx, ly + 10.5);
         }
@@ -1198,43 +1217,37 @@ export function renderWorld(
     ctx.restore();
   }
 
-  // 7. Day/night atmospheric glow pools
-  const nightAmt =
-    state.dayProgress > 0.75
-      ? Math.sin(((state.dayProgress - 0.75) / 0.35) * Math.PI) * 0.44
-      : state.dayProgress < 0.1
-      ? (1 - state.dayProgress / 0.1) * 0.25
-      : 0;
+  // 7. Consistent daylight lighting (seasons & day/night darkening disabled)
 
-  if (nightAmt > 0.05) {
+  // 7.5 Arcane Lightning Strike Beams!
+  for (const fx of state.lightningEffects || []) {
+    const { sx, sy } = gridToIso(fx.x, fx.y, rot);
+    const alpha = Math.max(0, 1 - fx.life / fx.maxLife);
     ctx.save();
-    ctx.globalCompositeOperation = 'screen';
-    for (const b of state.buildings) {
-      if (!state.tiles[b.y]?.[b.x]?.unlocked) continue;
-      if (
-        b.defId === 'fogueira' ||
-        b.defId === 'lanterna' ||
-        b.defId === 'biblioteca_magia' ||
-        b.defId === 'canalizador_arcano' ||
-        b.defId === 'templo_solaris' ||
-        b.defId === 'altar_fenix' ||
-        b.defId === 'masmorra_piramide_sol' ||
-        b.defId === 'ferraria' ||
-        b.defId === 'taberna'
-      ) {
-        const { sx, sy } = gridToIso(b.x, b.y, rot);
-        const r = b.defId === 'fogueira' ? 78 : b.defId === 'taberna' ? 88 : b.defId === 'lanterna' ? 60 : 72;
-        const grad = ctx.createRadialGradient(sx, sy - 10, 4, sx, sy - 10, r);
-        const col =
-          b.defId === 'biblioteca_magia' ? 'rgba(90,170,255,' : 'rgba(255,190,95,';
-        grad.addColorStop(0, `${col}${nightAmt * 1.2})`);
-        grad.addColorStop(1, `${col}0)`);
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(sx, sy - 10, r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
+    ctx.globalAlpha = alpha;
+    const color = fx.missed ? '#94a3b8' : fx.crit ? '#fde047' : '#7dd3fc';
+    // Sky bolt zigzag
+    ctx.strokeStyle = color;
+    ctx.lineWidth = fx.crit ? 5 : 3.5;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 18;
+    ctx.beginPath();
+    ctx.moveTo(sx + Math.sin(fx.life * 40) * 8, sy - 220);
+    ctx.lineTo(sx - 12, sy - 150);
+    ctx.lineTo(sx + 10, sy - 95);
+    ctx.lineTo(sx - 8, sy - 42);
+    ctx.lineTo(sx, sy);
+    ctx.stroke();
+    // Bright inner core
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = fx.crit ? 2.2 : 1.5;
+    ctx.stroke();
+    // Ground impact ring
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, 18 + fx.life * 50, 9 + fx.life * 22, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -1254,51 +1267,6 @@ export function renderWorld(
   }
 
   ctx.restore();
-
-  if (nightAmt > 0.02) {
-    ctx.fillStyle = `rgba(22, 26, 56, ${nightAmt * 0.65})`;
-    ctx.fillRect(0, 0, width, height);
-  } else if (state.dayProgress > 0.62 && state.dayProgress <= 0.75) {
-    const dusk = ((state.dayProgress - 0.62) / 0.13) * 0.11;
-    ctx.fillStyle = `rgba(218, 132, 56, ${dusk})`;
-    ctx.fillRect(0, 0, width, height);
-  }
-
-  // Seasonal atmospheric tint & dynamic weather precipitation (rain / storm / snow / fog)
-  const seasonDef = SEASONS[state.season || 'primavera'];
-  if (seasonDef && seasonDef.tintAlpha > 0) {
-    ctx.fillStyle = `${seasonDef.tintColor}${seasonDef.tintAlpha})`;
-    ctx.fillRect(0, 0, width, height);
-  }
-  const weather = state.weather || 'sol';
-  if (weather === 'neblina') {
-    ctx.fillStyle = 'rgba(215, 224, 232, 0.14)';
-    ctx.fillRect(0, 0, width, height);
-  } else if (weather === 'chuva' || weather === 'tempestade') {
-    const isStorm = weather === 'tempestade';
-    ctx.fillStyle = isStorm ? 'rgba(18, 28, 44, 0.22)' : 'rgba(28, 42, 62, 0.10)';
-    ctx.fillRect(0, 0, width, height);
-    const drops = isStorm ? 85 : 48;
-    ctx.strokeStyle = isStorm ? 'rgba(190, 218, 255, 0.42)' : 'rgba(175, 210, 248, 0.30)';
-    ctx.lineWidth = isStorm ? 1.3 : 1;
-    ctx.beginPath();
-    for (let i = 0; i < drops; i++) {
-      const rx = ((i * 197 + t * (isStorm ? 460 : 320)) % (width + 80)) - 40;
-      const ry = ((i * 131 + t * (isStorm ? 720 : 540)) % (height + 40)) - 20;
-      ctx.moveTo(rx, ry);
-      ctx.lineTo(rx - (isStorm ? 12 : 6), ry + (isStorm ? 22 : 14));
-    }
-    ctx.stroke();
-  } else if (weather === 'neve') {
-    const flakes = 64;
-    ctx.fillStyle = 'rgba(240, 248, 255, 0.72)';
-    for (let i = 0; i < flakes; i++) {
-      const sx = ((i * 173 + Math.sin(t * 0.9 + i) * 28 + width) % width);
-      const sy = ((i * 97 + t * (34 + (i % 5) * 7)) % height);
-      const sz = i % 4 === 0 ? 3 : 2;
-      ctx.fillRect(Math.round(sx), Math.round(sy), sz, sz);
-    }
-  }
 }
 
 export function pickEntityAtScreen(

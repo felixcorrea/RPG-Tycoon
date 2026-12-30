@@ -1586,6 +1586,46 @@ export function getBuildingSprite(defId: string, mergeTier = 1): PixelSprite {
       break;
     }
 
+    case 'pedra_grande': {
+      const p = new PixelPainter(34, 28);
+      const cx = 17;
+      const cy = 20;
+      // Wide jagged mossy boulder
+      p.ellipse(cx, cy - 3, 12, 7, '#676c70');
+      p.ellipse(cx - 2, cy - 6, 9, 6, '#878e94');
+      p.ellipse(cx - 3, cy - 8, 5, 3, '#a8b0b6');
+      // Chiseled dark right facet & shadow cracks
+      p.poly([[cx + 3, cy - 7], [cx + 11, cy - 2], [cx + 8, cy + 3], [cx + 1, cy + 2]], '#52575b');
+      p.line(cx - 4, cy - 2, cx + 1, cy + 1, '#3b3f42');
+      // Moss tufts
+      p.rect(cx - 9, cy + 1, 3, 2, '#4d7c3f');
+      p.rect(cx + 4, cy + 2, 3, 1, '#5d914b');
+      p.px(cx - 7, cy - 9, '#6ba158');
+      p.outline('#202224');
+      sp = p.toSprite(cx, cy);
+      break;
+    }
+
+    case 'buraco': {
+      const p = new PixelPainter(36, 26);
+      const cx = 18;
+      const cy = 15;
+      // Raised dirt/rock rim
+      p.ellipse(cx, cy + 1, 14, 7.5, '#7a6349');
+      p.ellipse(cx, cy, 12.5, 6.2, '#574432');
+      // Deep stepped crater interior
+      p.ellipse(cx, cy + 1, 10, 4.8, '#2b2017');
+      p.ellipse(cx, cy + 2, 7, 3.2, '#120c08');
+      // Loose pebbles on rim
+      p.rect(cx - 12, cy - 2, 2, 1, '#9e978b');
+      p.rect(cx + 9, cy + 3, 2, 1, '#8c857a');
+      p.px(cx - 5, cy - 5, '#ab9679');
+      p.px(cx + 6, cy - 4, '#ab9679');
+      p.outline('#1e1610');
+      sp = p.toSprite(cx, cy);
+      break;
+    }
+
     case 'criadouro_caca': {
       const p = new PixelPainter(42, 36);
       const cx = 21;

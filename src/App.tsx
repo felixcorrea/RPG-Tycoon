@@ -1,19 +1,38 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Compass, Minus, Plus, RotateCcw, RotateCw } from 'lucide-react';
+import {
+  AlertTriangle,
+  Compass,
+  Dices,
+  HelpCircle,
+  Minus,
+  Plus,
+  RotateCcw,
+  RotateCw,
+  Skull,
+  X,
+  Zap,
+} from 'lucide-react';
 import { AudioPopover } from './components/AudioPopover';
 import { BottomDock, DockCategory } from './components/BottomDock';
 import { InspectorPanel } from './components/InspectorPanel';
 import { LedgerDrawer, LedgerTab } from './components/LedgerDrawer';
+import { ParkRatingModal } from './components/ParkRatingModal';
+import { SaveSlotsModal } from './components/SaveSlotsModal';
 import { TitleScreen } from './components/TitleScreen';
 import { TopBar } from './components/TopBar';
-import { GRID_SIZE } from './game/catalog';
+import { formatGold, GRID_SIZE } from './game/catalog';
 import {
   addEventQueueItem,
+  BANKRUPTCY_DEBT_THRESHOLD,
+  castLightningOnMonster,
   createInitialGameState,
+  DEBT_WARN_CRITICAL_THRESHOLD,
+  DEBT_WARN_HIGH_THRESHOLD,
   DEFAULT_MONSTER_SPAWN_CONFIG,
   demolishAt,
   expandSector,
   getBuildingDisplayName,
+  getDebtRecoveryTips,
   hasSavedGame,
   loadSavedGame,
   makeSnapshot,
@@ -27,7 +46,6 @@ import {
   placeSand,
   placeWater,
   removeEventQueueItem,
-  removeMonster,
   renameBuilding,
   renameMonster,
   renamePark,
@@ -45,6 +63,7 @@ import {
   triggerMonsterEvent,
   updateParkRules,
   upgradeDungeon,
+  upgradeLightning,
   upgradeMonsterGear,
   upgradeMonsterLevel,
   upgradeWildlifeBuilding,
@@ -64,6 +83,7 @@ import {
   Difficulty,
   GameState,
   HeldEntity,
+  LightningRollResult,
   MonsterKind,
   MonsterSpawnConfig,
   ParkRules,
@@ -101,6 +121,13 @@ export default function App() {
 
   const [ledgerOpen, setLedgerOpen] = useState(false);
   const [ledgerTab, setLedgerTab] = useState<LedgerTab>('manage');
+  const [saveModalOpen, setSaveModalOpen] = useState(false);
+  const [ratingModalOpen, setRatingModalOpen] = useState(false);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [debtDismissedStage, setDebtDismissedStage] = useState(0);
+  const [debtDontShowAgain, setDebtDontShowAgain] = useState(false);
+  const [lightningToast, setLightningToast] = useState<LightningRollResult | null>(null);
+  const lightningTimerRef = useRef<number | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -170,8 +197,9 @@ export default function App() {
   }, []);
 
   const syncSnapshot = useCallback(() => {
-    setSnapshot(makeSnapshot(stateRef.current));
-    const hasBattleThreat = stateRef.current.monsters.some((m) => m.isEvent || m.isCalamity);
+    const s = stateRef.current;
+    setSnapshot(makeSnapshot(s));
+    const hasBattleThreat = s.monsters.some((m) => m.isEvent || m.isCalamity);
     sound.setBattleContext(hasBattleThreat);
   }, []);
 
@@ -555,18 +583,24 @@ export default function App() {
       return;
     }
 
-    // Always let players click and manage ANY element (visitor, monster, building, decoration, special structure, or expansion sector)
+    // Always let players click and manage ANY element (mutually exclusive with ledger/category dock)
     if (pick.visitor) {
+      setActiveCategory(null);
+      setLedgerOpen(false);
       setSelectedEntity({ type: 'visitor', id: pick.visitor.id });
       return;
     }
 
     if (pick.monster) {
+      setActiveCategory(null);
+      setLedgerOpen(false);
       setSelectedEntity({ type: 'monster', id: pick.monster.id });
       return;
     }
 
     if (pick.building) {
+      setActiveCategory(null);
+      setLedgerOpen(false);
       setSelectedEntity({ type: 'building', id: pick.building.id });
       return;
     }
@@ -576,6 +610,8 @@ export default function App() {
       if (!tObj.unlocked) {
         const sector = s.sectors.find((sec) => sec.id === tObj.sectorId);
         if (sector) {
+          setActiveCategory(null);
+          setLedgerOpen(false);
           setSelectedEntity({ type: 'sector', id: sector.id });
           return;
         }
@@ -602,6 +638,10 @@ export default function App() {
     setSelectedMonsterKind(null);
     setTool('inspect');
     setActiveCategory(null);
+    setLedgerOpen(false);
+    setDebtDismissedStage(0);
+    setDebtDontShowAgain(false);
+    setTutorialOpen(true);
     saveGame(fresh);
     setHasSave(true);
     syncSnapshot();
@@ -615,10 +655,33 @@ export default function App() {
       stateRef.current = loaded;
       setDifficultyChoice(loaded.difficulty);
       setSelectedEntity(null);
+      setActiveCategory(null);
+      setLedgerOpen(false);
+      setDebtDismissedStage(0);
+      setDebtDontShowAgain(false);
+      setTutorialOpen(false);
       syncSnapshot();
     } else {
       startNewGame();
     }
+  };
+
+  const handleLoadStateFromModal = (loaded: GameState) => {
+    sound.unlock();
+    loaded.mode = 'PLAYING';
+    stateRef.current = loaded;
+    cameraRef.current = createCenteredCamera();
+    setDifficultyChoice(loaded.difficulty);
+    setSelectedEntity(null);
+    setActiveCategory(null);
+    setLedgerOpen(false);
+    setSaveModalOpen(false);
+    setDebtDismissedStage(0);
+    setDebtDontShowAgain(false);
+    setTutorialOpen(false);
+    setHasSave(true);
+    syncSnapshot();
+    showToast('Parque carregado!');
   };
 
   const handleTogglePause = () => {
@@ -650,9 +713,18 @@ export default function App() {
       } else {
         setLedgerTab(tab);
         setLedgerOpen(true);
+        setActiveCategory(null);
+        setSelectedEntity(null);
       }
     } else {
-      setLedgerOpen((o) => !o);
+      setLedgerOpen((o) => {
+        const next = !o;
+        if (next) {
+          setActiveCategory(null);
+          setSelectedEntity(null);
+        }
+        return next;
+      });
     }
   };
 
@@ -676,7 +748,12 @@ export default function App() {
     const b = stateRef.current.buildings.find((x) => x.id === buildingId);
     if (b) {
       b.isOpen = !b.isOpen;
-      if (b.isOpen) b.closedByEvent = false;
+      if (b.isOpen) {
+        b.closedByEvent = false;
+        b.closedReason = undefined;
+      } else {
+        b.closedReason = 'Fechada manualmente pelo jogador (sem custo de manutenção).';
+      }
       syncSnapshot();
     }
   };
@@ -751,10 +828,26 @@ export default function App() {
     }
   };
 
-  const handleRemoveMonster = (monsterId: string) => {
-    if (removeMonster(stateRef.current, monsterId)) {
+  const handleCastLightning = (monsterId: string) => {
+    const res = castLightningOnMonster(stateRef.current, monsterId);
+    if (!res.ok) {
+      showToast(res.message || 'Não foi possível conjurar o Raio.');
+      return;
+    }
+    setLightningToast(res);
+    if (lightningTimerRef.current) window.clearTimeout(lightningTimerRef.current);
+    lightningTimerRef.current = window.setTimeout(() => setLightningToast(null), 4400);
+    if (res.killed) {
       setSelectedEntity(null);
-      showToast('Monstro removido.');
+    }
+    syncSnapshot();
+    saveGame(stateRef.current);
+  };
+
+  const handleUpgradeLightning = () => {
+    const res = upgradeLightning(stateRef.current);
+    showToast(res.message);
+    if (res.ok) {
       syncSnapshot();
       saveGame(stateRef.current);
     }
@@ -921,7 +1014,7 @@ export default function App() {
       {/* Playing HUD */}
       {snapshot.mode === 'PLAYING' && (
         <>
-          <div className="pointer-events-none fixed top-0 left-0 right-0 z-30">
+          <div className="pointer-events-none fixed top-0 left-0 right-0 z-30 flex flex-col">
             <TopBar
               snapshot={snapshot}
               soundOn={!audioState.muted}
@@ -937,14 +1030,202 @@ export default function App() {
               onSetSpeed={handleSetSpeed}
               onToggleLedger={handleToggleLedger}
               onRenamePark={handleRenamePark}
+              onOpenSaveModal={() => setSaveModalOpen(true)}
+              onOpenRatingModal={() => setRatingModalOpen(true)}
               onOpenMenu={() => {
                 setAudioOpen(false);
+                setSaveModalOpen(false);
+                setRatingModalOpen(false);
                 saveGame(stateRef.current);
                 setHasSave(true);
                 stateRef.current.mode = 'TITLE';
                 syncSnapshot();
               }}
             />
+
+            {/* Actionable Alerts Bar + Guided Tutorial trigger (always directly beneath TopBar) */}
+            {(() => {
+              const s = stateRef.current;
+              const wildCount = s.animals.filter((a) => !a.isAquatic).length;
+              const hasCriadouro = s.buildings.some((b) => b.defId === 'criadouro_caca' && b.isOpen);
+              const closedBuildings = s.buildings.filter(
+                (b) => !b.isOpen && b.defId !== 'portao_real'
+              );
+              const eventMonsters = s.monsters.filter((m) => m.isEvent || m.isCalamity);
+              return (
+                <div className="pointer-events-none px-2.5 pt-2 flex flex-col items-start gap-2">
+                  <div
+                    className={`pointer-events-none flex flex-wrap items-center gap-1.5 ${
+                      ledgerOpen ? 'max-w-[calc(100%-380px)] md:max-w-[calc(100%-464px)]' : 'max-w-[calc(100%-64px)]'
+                    }`}
+                  >
+                    {!stateRef.current.tutorialDismissed && (
+                      <button
+                        onClick={() => setTutorialOpen((o) => !o)}
+                        className="pointer-events-auto flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold bg-[#2c2115]/95 border border-[#c8a056] text-[#f5dfaf] hover:bg-[#3f2f1e] shadow-md cursor-pointer"
+                        title="Abrir guia rápido do parque"
+                      >
+                        <HelpCircle className="w-3.5 h-3.5 text-amber-300" />
+                        Guia do Parque
+                      </button>
+                    )}
+
+                    {snapshot.deadCount > 0 && (
+                      <button
+                        onClick={() => handleToggleLedger('fallen')}
+                        className="pointer-events-auto flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold bg-rose-950/95 border border-rose-400 text-rose-100 hover:bg-rose-900 shadow-md cursor-pointer"
+                      >
+                        <Skull className="w-3.5 h-3.5" />
+                        {snapshot.deadCount} caído{snapshot.deadCount > 1 ? 's' : ''} — Ressuscitar
+                      </button>
+                    )}
+
+                    {snapshot.resources.gold < 0 && (() => {
+                      const stage = snapshot.debtAlertStage || 1;
+                      const remaining = Math.max(0, snapshot.resources.gold - BANKRUPTCY_DEBT_THRESHOLD);
+                      const label =
+                        stage >= 3
+                          ? `RISCO CRÍTICO ${formatGold(snapshot.resources.gold)} (falência em ${formatGold(remaining)})`
+                          : stage === 2
+                          ? `Dívida grave ${formatGold(snapshot.resources.gold)} (falência em ${formatGold(remaining)})`
+                          : `Dívida ${formatGold(snapshot.resources.gold)} (falência em ${formatGold(BANKRUPTCY_DEBT_THRESHOLD)})`;
+                      return (
+                        <button
+                          onClick={() => setDebtDismissedStage(-1)}
+                          title="Clique para ver dicas de recuperação ou abra Gerenciar"
+                          className={`pointer-events-auto flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold border shadow-md cursor-pointer ${
+                            stage >= 3
+                              ? 'bg-rose-950/95 border-rose-300 text-rose-100 hover:bg-rose-900 animate-pulse'
+                              : stage === 2
+                              ? 'bg-red-950/95 border-red-400 text-red-100 hover:bg-red-900'
+                              : 'bg-amber-950/95 border-amber-400 text-amber-100 hover:bg-amber-900'
+                          }`}
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5" />
+                          {label}
+                        </button>
+                      );
+                    })()}
+
+                    {wildCount < 3 && !hasCriadouro && (
+                      <button
+                        onClick={() => {
+                          setSelectedEntity(null);
+                          setLedgerOpen(false);
+                          setActiveCategory('resource');
+                        }}
+                        className="pointer-events-auto flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold bg-amber-950/95 border border-amber-400 text-amber-100 hover:bg-amber-900 shadow-md cursor-pointer"
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        Caça escassa — Construir Criadouro
+                      </button>
+                    )}
+
+                    {closedBuildings.length > 0 && (
+                      <button
+                        onClick={() => {
+                          const target = closedBuildings[0];
+                          focusPos(target.x + 1, target.y + 1);
+                          setActiveCategory(null);
+                          setLedgerOpen(false);
+                          setSelectedEntity({ type: 'building', id: target.id });
+                        }}
+                        className="pointer-events-auto flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold bg-[#382718]/95 border border-amber-500/80 text-amber-200 hover:bg-[#4c3420] shadow-md cursor-pointer"
+                      >
+                        {closedBuildings.length} fechada{closedBuildings.length > 1 ? 's' : ''} — Ver
+                      </button>
+                    )}
+
+                    {eventMonsters.length > 0 && (
+                      <button
+                        onClick={() => {
+                          const m = eventMonsters[0];
+                          focusPos(m.x, m.y);
+                          setActiveCategory(null);
+                          setLedgerOpen(false);
+                          setSelectedEntity({ type: 'monster', id: m.id });
+                        }}
+                        className="pointer-events-auto flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold bg-purple-950/95 border border-fuchsia-400 text-fuchsia-100 hover:bg-purple-900 shadow-md cursor-pointer"
+                      >
+                        <Zap className="w-3.5 h-3.5" />
+                        Invasor ({eventMonsters.length}) — Usar Raio
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Collapsible In-Park Guided Tutorial stacked below alerts */}
+                  {tutorialOpen && !stateRef.current.tutorialDismissed && !selectedEntity && !ledgerOpen && (
+                    <div className="pointer-events-auto w-[280px] max-w-[calc(100vw-24px)] wood-panel p-2.5 text-[11px] text-[#f3e3c3] shadow-xl">
+                      <div className="flex items-center justify-between border-b border-[#6e5232] pb-1.5 mb-2">
+                        <div className="flex items-center gap-1.5 font-bold text-amber-200 text-xs">
+                          <HelpCircle className="w-3.5 h-3.5" /> Guia de Sobrevivência
+                        </div>
+                        <button
+                          onClick={() => setTutorialOpen(false)}
+                          className="text-[#c9b083] hover:text-amber-200 cursor-pointer"
+                          title="Fechar guia"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <ul className="space-y-1.5 text-[10px] leading-snug text-[#e2cfa8]">
+                        <li>
+                          <span className="text-amber-300 font-bold">1. Taxa de Entrada:</span> Clique no{' '}
+                          <b>Portão Real</b> (ponta do mapa) para ajustar o valor cobrado na entrada.
+                        </li>
+                        <li>
+                          <span className="text-amber-300 font-bold">2. Fome e Caça:</span> Heróis precisam
+                          comer em tavernas e caçar. Se a caça acabar, construa uma{' '}
+                          <b>Casa de Criação</b>.
+                        </li>
+                        <li>
+                          <span className="text-amber-300 font-bold">3. Salários e Manutenção:</span>{' '}
+                          Bosques, Minas e Catalisadores pagam heróis para trabalhar. Instalações fechadas{' '}
+                          <b>não cobram manutenção</b>.
+                        </li>
+                        <li>
+                          <span className="text-red-300 font-bold">4. Dívida e Falência (-10.000):</span>{' '}
+                          O saldo pode ficar negativo! Você recebe alertas e dicas em <b>-5.000</b> e{' '}
+                          <b>-8.000</b>. Feche locais ociosos ou ajuste taxas e salários antes do limite!
+                        </li>
+                        <li>
+                          <span className="text-fuchsia-300 font-bold">5. Invasores e Raio:</span> Clique
+                          em um monstro e gaste <b>Essência</b> para lançar um <b>Raio Arcano (d20)</b>!
+                        </li>
+                        <li>
+                          <span className="text-rose-300 font-bold">6. Ressurreição:</span> Clique nos
+                          alertas de caídos para reviver heróis em um <b>Templo</b>.
+                        </li>
+                        <li>
+                          <span className="text-rose-400 font-bold">7. Game Over:</span> O jogo acaba
+                          se a dívida atingir <b>{formatGold(BANKRUPTCY_DEBT_THRESHOLD)}</b> de ouro ou se{' '}
+                          <b>todos os aventureiros abandonarem o parque</b>.
+                        </li>
+                      </ul>
+                      <div className="mt-2.5 pt-1.5 border-t border-[#5a4227] flex justify-between gap-2">
+                        <button
+                          onClick={() => {
+                            stateRef.current.tutorialDismissed = true;
+                            setTutorialOpen(false);
+                            saveGame(stateRef.current);
+                            syncSnapshot();
+                          }}
+                          className="text-[10px] text-[#bfa77e] hover:text-rose-200 underline cursor-pointer"
+                        >
+                          Não mostrar mais
+                        </button>
+                        <button
+                          onClick={() => setTutorialOpen(false)}
+                          className="px-2 py-0.5 text-[10px] font-bold bg-[#6e522d] hover:bg-[#8a6739] border border-[#c8a056] text-[#fff1d0] cursor-pointer"
+                        >
+                          Entendi
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           <AudioPopover
@@ -955,7 +1236,7 @@ export default function App() {
 
           {/* Camera zoom, rotation & recenter buttons */}
           <div
-            className={`pointer-events-auto fixed top-16 flex flex-col gap-1 z-20 transition-all ${
+            className={`pointer-events-auto fixed top-[60px] flex flex-col gap-1 z-20 transition-all ${
               ledgerOpen ? 'right-[372px] md:right-[456px]' : 'right-3'
             }`}
           >
@@ -1018,7 +1299,8 @@ export default function App() {
             onRenameBuilding={handleRenameBuilding}
             onToggleFavorite={handleToggleFavorite}
             onRenameMonster={handleRenameMonster}
-            onRemoveMonster={handleRemoveMonster}
+            onCastLightning={handleCastLightning}
+            onUpgradeLightning={handleUpgradeLightning}
             onUpgradeMonsterLevel={handleUpgradeMonsterLevel}
             onUpgradeMonsterPack={handleUpgradeMonsterPack}
             onUpgradeMonsterGear={handleUpgradeMonsterGear}
@@ -1037,6 +1319,10 @@ export default function App() {
                   showToast('Expanda este setor primeiro para mover este elemento.');
                   return;
                 }
+                if (b.defId === 'portao_real') {
+                  showToast('O Portão Real não pode ser movido.');
+                  return;
+                }
               } else {
                 const v = s.visitors.find((vv) => vv.id === ent.id);
                 if (!v || !s.tiles[Math.round(v.y)]?.[Math.round(v.x)]?.unlocked) {
@@ -1045,6 +1331,7 @@ export default function App() {
                 }
               }
               setActiveCategory(null);
+              setLedgerOpen(false);
               setSelectedBuildId(null);
               setSelectedMonsterKind(null);
               setTool('move');
@@ -1089,37 +1376,268 @@ export default function App() {
                 setSelectedMonsterKind(null);
               }
             }}
-            onSelectCategory={setActiveCategory}
+            onSelectCategory={(cat) => {
+              setActiveCategory(cat);
+              if (cat) {
+                setSelectedEntity(null);
+                setLedgerOpen(false);
+              }
+            }}
             onSelectBuild={(defId) => {
               setSelectedMonsterKind(null);
               setSelectedBuildId(defId);
+              setSelectedEntity(null);
+              setLedgerOpen(false);
               setTool('build');
             }}
             onSelectMonster={(kind) => {
               setSelectedBuildId(null);
               setSelectedMonsterKind(kind);
+              setSelectedEntity(null);
+              setLedgerOpen(false);
               setTool('build');
             }}
             onChangeMonsterSpawnConfig={setMonsterSpawnConfig}
           />
 
           {tool === 'move' && (
-            <div className="pointer-events-none fixed top-14 left-1/2 -translate-x-1/2 z-30 bg-sky-950/90 border border-sky-400/80 px-3.5 py-1 text-[11px] font-semibold text-sky-100">
+            <div className="pointer-events-none fixed top-24 left-1/2 -translate-x-1/2 z-30 bg-sky-950/90 border border-sky-400/80 px-3.5 py-1 text-[11px] font-semibold text-sky-100">
               {heldEntity
                 ? 'Segurando item — mova o mouse e clique em um local válido (Esc ou botão direito cancela)'
                 : 'Modo Mover: clique em um aventureiro ou instalação para segurar'}
             </div>
           )}
 
-          {snapshot.activeEventLabel && (
-            <div
-              className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 bg-rose-950/90 border-2 border-rose-400 px-3.5 py-1 text-[11px] font-semibold text-[#ffe4dc] ${
-                tool === 'move' ? 'top-24' : 'top-14'
-              }`}
-            >
-              ⚔ {snapshot.activeEventLabel}
+          {/* Dramatic Arcane Lightning d20 Roll Card */}
+          {lightningToast && (
+            <div className="pointer-events-auto fixed top-24 left-1/2 -translate-x-1/2 z-50 w-[300px] bg-gradient-to-b from-[#23163b] to-[#130c21] border-2 border-cyan-300 px-4 py-3 text-center shadow-[0_0_28px_rgba(56,189,248,0.45)]">
+              <div className="flex items-center justify-center gap-1.5 text-xs font-bold uppercase tracking-wider text-cyan-200 mb-1">
+                <Zap className="w-4 h-4 text-yellow-300" />
+                Raio Arcano Nv.{stateRef.current.lightningLevel || 1}
+              </div>
+              <div className="text-[11px] text-purple-200 mb-2">
+                Alvo: <b>{lightningToast.monsterName}</b> (CD {lightningToast.dc})
+              </div>
+              <div className="flex items-center justify-center gap-3 mb-2">
+                <div
+                  className={`w-12 h-12 flex flex-col items-center justify-center border-2 font-mono font-black text-xl ${
+                    lightningToast.crit
+                      ? 'bg-amber-400/20 border-amber-300 text-amber-200'
+                      : lightningToast.hit
+                      ? 'bg-cyan-500/20 border-cyan-300 text-cyan-100'
+                      : 'bg-rose-950/60 border-rose-400 text-rose-200'
+                  }`}
+                >
+                  <Dices className="w-3 h-3 opacity-80 -mb-0.5" />
+                  {lightningToast.roll}
+                </div>
+                <div className="text-left text-[11px] leading-snug">
+                  <div
+                    className={`font-bold ${
+                      lightningToast.crit
+                        ? 'text-amber-300'
+                        : lightningToast.hit
+                        ? 'text-emerald-300'
+                        : 'text-rose-300'
+                    }`}
+                  >
+                    {lightningToast.crit
+                      ? 'ACERTO CRÍTICO (×2)!'
+                      : lightningToast.hit
+                      ? 'ACERTOU!'
+                      : 'ERROU!'}
+                  </div>
+                  {lightningToast.hit && (
+                    <>
+                      <div className="text-cyan-100">
+                        Dados ({lightningToast.diceRolls.length}d6): [{lightningToast.diceRolls.join(', ')}]
+                      </div>
+                      <div className="text-yellow-200 font-bold">
+                        Dano: {lightningToast.damage}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+              <div className="text-[10px] font-semibold text-purple-100 border-t border-cyan-500/30 pt-1.5">
+                {lightningToast.killed
+                  ? `${lightningToast.monsterName} foi fulminado pelo raio!`
+                  : lightningToast.hit
+                  ? `Vida restante: ${lightningToast.remainingHp} (enfraquecido para os heróis!)`
+                  : `O raio passou raspando (${lightningToast.roll} < CD ${lightningToast.dc}).`}
+              </div>
+              <button
+                onClick={() => setLightningToast(null)}
+                className="mt-2 text-[10px] text-cyan-300/80 hover:text-cyan-100 underline cursor-pointer"
+              >
+                Fechar
+              </button>
             </div>
           )}
+
+          {/* Escalating Debt Warning Modal (stages: <0, -5.000, -8.000 before -10.000 Game Over) */}
+          {snapshot.resources.gold < 0 &&
+            !snapshot.gameOver &&
+            (debtDismissedStage === -1 ||
+              (!stateRef.current.debtWarningShown &&
+                (snapshot.debtAlertStage || 1) > debtDismissedStage)) && (() => {
+              const stage = snapshot.debtAlertStage || 1;
+              const debtPct = Math.min(100, Math.round((Math.abs(snapshot.resources.gold) / Math.abs(BANKRUPTCY_DEBT_THRESHOLD)) * 100));
+              const remaining = Math.max(0, snapshot.resources.gold - BANKRUPTCY_DEBT_THRESHOLD);
+              const tips = getDebtRecoveryTips(stateRef.current);
+              const title =
+                stage >= 3
+                  ? 'RISCO CRÍTICO DE FALÊNCIA!'
+                  : stage === 2
+                  ? 'Alerta Grave de Dívida!'
+                  : 'Alerta de Dívida!';
+              const borderClass =
+                stage >= 3 ? 'border-rose-400' : stage === 2 ? 'border-red-400' : 'border-amber-400';
+              return (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+                  <div className={`w-full max-w-md wood-panel border-2 ${borderClass} p-4 text-[#f5e6c8] shadow-2xl`}>
+                    <div className="flex items-center gap-2 text-red-300 font-bold text-sm mb-2">
+                      <AlertTriangle className="w-5 h-5" />
+                      {title}
+                    </div>
+                    <p className="text-xs leading-relaxed text-[#ebd7b2] mb-2">
+                      O parque está com saldo negativo de{' '}
+                      <b className="text-red-300">{formatGold(snapshot.resources.gold)}</b>. Se a dívida
+                      chegar a <b className="text-rose-300">{formatGold(BANKRUPTCY_DEBT_THRESHOLD)}</b>, o
+                      parque vai à <b>falência (Game Over)</b>.
+                    </p>
+                    <div className="mb-3">
+                      <div className="flex justify-between text-[10px] font-mono-num text-[#e0cca6] mb-1">
+                        <span>Uso do limite de dívida: {debtPct}%</span>
+                        <span>Margem restante: {formatGold(remaining)}</span>
+                      </div>
+                      <div className="w-full h-2.5 bg-black/50 border border-red-500/40 overflow-hidden">
+                        <div
+                          className={`h-full transition-all ${
+                            stage >= 3 ? 'bg-rose-500' : stage === 2 ? 'bg-red-500' : 'bg-amber-500'
+                          }`}
+                          style={{ width: `${debtPct}%` }}
+                        />
+                      </div>
+                      <div className="flex justify-between text-[9px] text-[#baa684] mt-0.5 font-mono-num">
+                        <span>0</span>
+                        <span>{formatGold(DEBT_WARN_HIGH_THRESHOLD)}</span>
+                        <span>{formatGold(DEBT_WARN_CRITICAL_THRESHOLD)}</span>
+                        <span>{formatGold(BANKRUPTCY_DEBT_THRESHOLD)}</span>
+                      </div>
+                    </div>
+                    <div className="text-[11px] leading-relaxed text-amber-100 bg-black/35 border border-amber-500/40 p-2.5 mb-3 space-y-1">
+                      <div className="font-bold text-amber-300 text-[10px] uppercase tracking-wide">
+                        Dicas para evitar a falência
+                      </div>
+                      <ul className="list-disc pl-4 space-y-0.5">
+                        {tips.map((tip, idx) => (
+                          <li key={idx}>{tip}</li>
+                        ))}
+                      </ul>
+                    </div>
+                    <label className="flex items-center gap-2 text-[11px] text-[#e3cfa8] mb-3 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={debtDontShowAgain}
+                        onChange={(e) => setDebtDontShowAgain(e.target.checked)}
+                        className="accent-red-500 cursor-pointer"
+                      />
+                      Não mostrar novamente
+                    </label>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        onClick={() => {
+                          setDebtDismissedStage(stage);
+                          if (debtDontShowAgain) {
+                            stateRef.current.debtWarningShown = true;
+                            saveGame(stateRef.current);
+                          }
+                          handleToggleLedger('manage');
+                        }}
+                        className="px-3 py-1.5 text-xs font-bold bg-[#6e522d] hover:bg-[#886638] border border-[#c8a056] text-[#fff1d0] cursor-pointer"
+                      >
+                        Ver Gestão
+                      </button>
+                      <button
+                        onClick={() => {
+                          setDebtDismissedStage(stage);
+                          if (debtDontShowAgain) {
+                            stateRef.current.debtWarningShown = true;
+                            saveGame(stateRef.current);
+                          }
+                        }}
+                        className="px-3 py-1.5 text-xs font-bold bg-red-950 hover:bg-red-900 border border-red-400 text-red-100 cursor-pointer"
+                      >
+                        Entendi
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
+          {/* Game Over Modal */}
+          {snapshot.gameOver && (
+            <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-4">
+              <div className="w-full max-w-md wood-panel border-2 border-rose-500 p-5 text-[#f7ead0] shadow-2xl space-y-3 text-center">
+                <div className="flex items-center justify-center gap-2 text-rose-300 font-display text-2xl font-black">
+                  <Skull className="w-7 h-7" />
+                  {snapshot.gameOverReason === 'bankruptcy' ? 'FALÊNCIA' : 'FIM DE JOGO'}
+                </div>
+                <p className="text-xs leading-relaxed text-[#ebd7b2]">
+                  {snapshot.gameOverReason === 'bankruptcy'
+                    ? `A dívida do parque atingiu ${formatGold(BANKRUPTCY_DEBT_THRESHOLD)} de ouro e os credores encerraram as atividades da sua cidadela.`
+                    : 'Todos os aventureiros abandonaram o parque. Não sobrou nenhum herói para sustentar sua cidadela.'}
+                </p>
+                <div className="grid grid-cols-3 gap-2 text-[11px] font-mono-num bg-black/40 border border-rose-500/35 p-2.5">
+                  <div>
+                    <div className="text-[#bca884] text-[10px]">Dias</div>
+                    <div className="font-bold text-amber-200">{snapshot.day}</div>
+                  </div>
+                  <div>
+                    <div className="text-[#bca884] text-[10px]">Pico de heróis</div>
+                    <div className="font-bold text-sky-300">{snapshot.peakVisitors}</div>
+                  </div>
+                  <div>
+                    <div className="text-[#bca884] text-[10px]">Ouro final</div>
+                    <div className="font-bold text-rose-300">{formatGold(snapshot.resources.gold)}</div>
+                  </div>
+                </div>
+                <div className="flex items-center justify-center gap-3 pt-1">
+                  <button
+                    onClick={() => {
+                      stateRef.current.mode = 'TITLE';
+                      syncSnapshot();
+                    }}
+                    className="px-4 py-2 text-xs font-bold bg-black/50 hover:bg-white/10 border border-amber-500/40 text-[#f5e6c4] cursor-pointer"
+                  >
+                    Menu Principal
+                  </button>
+                  <button
+                    onClick={startNewGame}
+                    className="px-4 py-2 text-xs font-bold bg-emerald-700 hover:bg-emerald-600 border border-emerald-400 text-white cursor-pointer"
+                  >
+                    Criar Novo Parque
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <SaveSlotsModal
+            open={saveModalOpen}
+            gameState={stateRef.current}
+            onClose={() => setSaveModalOpen(false)}
+            onLoadState={handleLoadStateFromModal}
+            onNotify={showToast}
+          />
+
+          <ParkRatingModal
+            open={ratingModalOpen}
+            gameState={stateRef.current}
+            onClose={() => setRatingModalOpen(false)}
+          />
 
           {toast && (
             <div className="pointer-events-none fixed top-24 left-1/2 -translate-x-1/2 z-40 wood-panel px-4 py-2 text-xs font-medium text-[#f8e6be]">

@@ -16,6 +16,7 @@ import {
   Trees,
   Users,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   ATTR_ORDER,
@@ -24,7 +25,9 @@ import {
   DIFFICULTIES,
   DUNGEON_ORDER,
   MONSTER_DEFS,
+  formatGold,
 } from '../game/catalog';
+import { GoldAmount } from './GoldAmount';
 import {
   canAfford,
   findMergeCandidate,
@@ -35,6 +38,9 @@ import {
   getDungeonUnlockStatus,
   getDungeonUpgradeCosts,
   getEffectiveAttr,
+  getLightningEssenceCost,
+  getLightningUpgradeCost,
+  getMonsterLightningDC,
   getMonsterPower,
   getMonsterUpgradeCosts,
   getSectorCost,
@@ -64,7 +70,8 @@ interface InspectorPanelProps {
   onRenameBuilding: (buildingId: string, name: string) => void;
   onToggleFavorite: (visitorId: string) => void;
   onRenameMonster: (monsterId: string, name: string) => void;
-  onRemoveMonster: (monsterId: string) => void;
+  onCastLightning: (monsterId: string) => void;
+  onUpgradeLightning: () => void;
   onUpgradeMonsterLevel: (monsterId: string) => void;
   onUpgradeMonsterPack: (monsterId: string) => void;
   onUpgradeMonsterGear: (monsterId: string, slot: 'weapon' | 'armor') => void;
@@ -94,7 +101,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onRenameBuilding,
   onToggleFavorite,
   onRenameMonster,
-  onRemoveMonster,
+  onCastLightning,
+  onUpgradeLightning,
   onUpgradeMonsterLevel,
   onUpgradeMonsterPack,
   onUpgradeMonsterGear,
@@ -816,9 +824,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 text-xs">
           {!def.isSpecial && def.category !== 'decor' && (
             <>
-              {!b.isOpen && b.closedByEvent && (
-                <div className="p-2 bg-rose-900/20 border-2 border-rose-700 text-[11px] text-rose-950 font-semibold animate-pulse">
-                  ⚠ Fechado por ataque de monstro! Clique em <strong>Reabrir</strong> abaixo para retomar o funcionamento.
+              {!b.isOpen && (
+                <div className="p-2 bg-rose-900/20 border-2 border-rose-700 text-[11px] text-rose-950 font-semibold space-y-1">
+                  <div>
+                    ⚠ Fechada: {b.closedReason || 'Fechada manualmente (não gera receita e não cobra manutenção!).'}
+                  </div>
+                  <div className="text-[10px] font-normal text-rose-900 flex justify-between font-mono-num">
+                    <span>Receita acum.: <GoldAmount value={b.totalRevenue} iconClassName="w-3 h-3 text-amber-700" /></span>
+                    <span>Despesa acum.: <GoldAmount value={eff.totalExpense} iconClassName="w-3 h-3 text-rose-700" /></span>
+                  </div>
                 </div>
               )}
 
@@ -833,12 +847,18 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 >
                   {b.isOpen ? 'Aberto' : 'Reabrir Local'}
                 </button>
-                <div className="text-right font-mono-num text-[11px] text-[#5c462b]">
-                  Manut.: <strong>{eff.upkeepPerDay}o/dia</strong>
+                <div className="text-right font-mono-num text-[11px] text-[#5c462b] inline-flex items-center gap-1">
+                  <span>Manut.:</span>
+                  {b.isOpen ? (
+                    <GoldAmount value={eff.upkeepPerDay} className="font-bold" iconClassName="w-3 h-3 text-amber-700" />
+                  ) : (
+                    <strong className="text-emerald-800">0 (fechado)</strong>
+                  )}
+                  <span>/dia</span>
                 </div>
               </div>
 
-              {/* Merge with adjacent identical building */}
+              {/* Merge with adjacent identical building (never decor/trees) */}
               {!def.isSpecial && eff.mergeTier < 4 && (
                 <div className="p-2 bg-[#efe2c4] border border-[#9c7d48]/55 flex items-center justify-between gap-2 text-[10.5px]">
                   {mergeCandidate ? (
@@ -1181,7 +1201,40 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             const aliveTotal = gameState.visitors.filter((v) => v.alive).length;
             return (
               <div className="p-2.5 bg-[#dfd0b0] border border-[#9c7d48]/60 space-y-2">
-                <div className="grid grid-cols-2 gap-2 text-center">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-[#3d2b16]">
+                    <span>Taxa de Entrada</span>
+                    <GoldAmount value={b.fee} iconClassName="w-3 h-3 text-amber-700" />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => onSetBuildingFee(b.id, Math.max(0, b.fee - 5))}
+                      className="px-2 py-0.5 bg-[#efe2c4] border border-[#8f6f3b] hover:bg-white cursor-pointer font-mono-num"
+                    >
+                      −5
+                    </button>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={b.fee}
+                      onChange={(e) => onSetBuildingFee(b.id, Number(e.target.value))}
+                      className="flex-1 accent-amber-700 cursor-pointer"
+                    />
+                    <button
+                      onClick={() => onSetBuildingFee(b.id, Math.min(100, b.fee + 5))}
+                      className="px-2 py-0.5 bg-[#efe2c4] border border-[#8f6f3b] hover:bg-white cursor-pointer font-mono-num"
+                    >
+                      +5
+                    </button>
+                  </div>
+                  <div className="text-[10px] text-[#5c462b] flex justify-between font-mono-num">
+                    <span>Entradas: {b.totalVisits}</span>
+                    <span>Receita: <GoldAmount value={b.totalRevenue} iconClassName="w-3 h-3 text-amber-700" /></span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-center pt-1.5 border-t border-[#9c7d48]/40">
                   <div>
                     <div className="text-[10px] text-[#6b5437]">No Parque</div>
                     <div className="font-mono-num font-bold text-[#2b1f13]">{aliveTotal}</div>
@@ -1217,10 +1270,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 <span>Bônus de Prestígio</span>
                 <span className="font-mono-num font-bold text-emerald-900">+{def.decorPrestige || 0}</span>
               </div>
-              <div className="flex justify-between">
+              <div className="flex justify-between items-center">
                 <span>Manutenção</span>
-                <span className="font-mono-num">{def.upkeepPerDay}o/dia</span>
+                <GoldAmount value={def.upkeepPerDay} iconClassName="w-3 h-3 text-amber-700" />
               </div>
+              {def.isObstacle && (
+                <div className="text-[10.5px] font-semibold text-amber-900 pt-0.5">
+                  Obstáculo físico — bloqueia passagem terrestre (voadores atravessam).
+                </div>
+              )}
               <p className="text-[#5c462b] pt-1 leading-snug">{def.description}</p>
             </div>
           )}
@@ -1282,10 +1340,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         </div>
         <div className="px-4 py-3 space-y-3 text-xs">
           <p className="text-[#4a3924] leading-relaxed">{sector.description}</p>
-          <div className="p-2.5 bg-[#dfd0b0] border border-[#9c7d48]/50 font-mono-num flex justify-between">
+          <div className="p-2.5 bg-[#dfd0b0] border border-[#9c7d48]/50 font-mono-num flex justify-between items-center gap-2">
             <span>Custo</span>
-            <span className="font-bold">
-              {cost.gold}o · {cost.materials}m · {cost.essence}e
+            <span className="font-bold inline-flex items-center gap-1 flex-wrap justify-end">
+              <GoldAmount value={cost.gold} iconClassName="w-3 h-3 text-amber-700" />
+              <span>· {cost.materials}m · {cost.essence}e</span>
             </span>
           </div>
           {!avail && !sector.unlocked && (
@@ -1451,7 +1510,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           <div className="grid grid-cols-3 gap-2 text-center">
             <div>
               <div className="text-[10px] text-[#6b5437]">Vida</div>
-              <div className="font-mono-num font-bold">{m.maxHp}</div>
+              <div className="font-mono-num font-bold">
+                {m.hp}/{m.maxHp}
+              </div>
             </div>
             <div>
               <div className="text-[10px] text-[#6b5437]">Heróis derr.</div>
@@ -1464,20 +1525,71 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           </div>
 
           <div className="p-2 bg-[#ead2c4] border border-[#9c4c3f]/50 text-[10.5px] space-y-0.5 text-[#5c2119]">
-            <div className="font-semibold">Ameaça ativa — estrago crescente</div>
-            <div className="flex justify-between">
-              <span>Recursos roubados</span>
-              <span className="font-mono-num font-semibold">
-                {m.stolenGold || 0}o · {m.stolenMaterials || 0}m · {m.stolenEssence || 0}e
-              </span>
+            <div className="font-semibold flex items-center justify-between">
+              <span>Ameaça ativa</span>
+              {m.canFly && <span className="text-sky-900 font-bold">🦅 Voador</span>}
             </div>
-            <div className="flex justify-between">
-              <span>Instalações fechadas</span>
-              <span className="font-mono-num font-semibold">{m.buildingsClosedCount || 0}/2</span>
+            <div className="flex justify-between items-center">
+              <span>Recursos roubados</span>
+              <span className="font-mono-num font-semibold inline-flex items-center gap-1">
+                <GoldAmount value={m.stolenGold || 0} iconClassName="w-3 h-3 text-amber-700" />
+                <span>· {m.stolenMaterials || 0}m · {m.stolenEssence || 0}e</span>
+              </span>
             </div>
           </div>
 
-          {/* Upgrades: Nível, Bando, Arma, Armadura */}
+          {/* Defesa Arcana: Raio Arcano (substitui excluir monstro!) */}
+          {(() => {
+            const lLv = gameState.lightningLevel || 1;
+            const lEssCost = getLightningEssenceCost(lLv);
+            const lUpCost = getLightningUpgradeCost(lLv);
+            const dc = getMonsterLightningDC(m);
+            const canCast = gameState.resources.essence >= lEssCost;
+            const canUp = canAfford(gameState.resources, lUpCost);
+            return (
+              <div className="p-2.5 bg-sky-950/15 border border-sky-700/60 space-y-1.5 text-[11px]">
+                <div className="flex items-center justify-between font-bold text-sky-950">
+                  <span className="flex items-center gap-1">
+                    <Zap className="w-3.5 h-3.5 text-sky-600" />
+                    Raio Arcano ({lLv}d6)
+                  </span>
+                  <span className="font-mono-num text-[10px]">CD {dc} (d20)</span>
+                </div>
+                <p className="text-[10px] text-slate-800 leading-snug">
+                  Gasta <strong>{lEssCost} essência</strong> e rola um d20 para atingir o monstro. Causa {lLv}d6×12 de dano (dobra no 20!), matando ou enfraquecendo-o para os heróis.
+                </p>
+                <button
+                  disabled={!canCast}
+                  onClick={() => onCastLightning(m.id)}
+                  className={`w-full flex items-center justify-center gap-1.5 py-1.5 font-semibold text-xs transition-colors ${
+                    canCast
+                      ? 'bg-sky-700 hover:bg-sky-600 text-white cursor-pointer'
+                      : 'bg-slate-400/50 text-slate-700 cursor-not-allowed'
+                  }`}
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  Lançar Raio ({lEssCost}e · d20 vs {dc})
+                </button>
+                <button
+                  disabled={!canUp}
+                  onClick={onUpgradeLightning}
+                  className={`w-full flex items-center justify-between px-2 py-1 border text-[10.5px] ${
+                    canUp
+                      ? 'bg-sky-100 border-sky-700 hover:bg-sky-200 text-sky-950 cursor-pointer'
+                      : 'bg-slate-300/40 border-slate-500/40 text-slate-600 cursor-not-allowed'
+                  }`}
+                >
+                  <span className="font-semibold">Evoluir Raio → {lLv + 1}d6</span>
+                  <span className="font-mono-num inline-flex items-center gap-1">
+                    <GoldAmount value={lUpCost.gold} iconClassName="w-3 h-3 text-amber-700" />
+                    <span>· {lUpCost.materials}m · {lUpCost.essence}e</span>
+                  </span>
+                </button>
+              </div>
+            );
+          })()}
+
+          {/* Upgrades: Nível, Bando, Arma, Armadura (mostrando o PRÓXIMO nível!) */}
           <div className="pt-2 border-t border-[#b59761]/35 space-y-2">
             <div className="font-display text-[11px] font-bold text-[#523d23]">Evolução & Equipamentos</div>
 
@@ -1490,8 +1602,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   : 'bg-[#d8c8a8] border-[#9e8a69] opacity-65 cursor-not-allowed'
               }`}
             >
-              <span className="font-semibold">Evoluir Nível (Nv.{m.level})</span>
-              <span className="font-mono-num">{costs.level.gold}o · {costs.level.essence}e</span>
+              <span className="font-semibold">Evoluir para Nv.{m.level + 1}</span>
+              <span className="font-mono-num inline-flex items-center gap-1">
+                <GoldAmount value={costs.level.gold} iconClassName="w-3 h-3 text-amber-700" />
+                <span>· {costs.level.essence}e</span>
+              </span>
             </button>
 
             {!m.isCalamity && (
@@ -1504,9 +1619,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     : 'bg-[#d8c8a8] border-[#9e8a69] opacity-65 cursor-not-allowed'
                 }`}
               >
-                <span className="font-semibold">Aumentar Bando (×{m.packSize})</span>
-                <span className="font-mono-num">
-                  {costs.pack.gold}o · {costs.pack.essence}e
+                <span className="font-semibold">Aumentar Bando → ×{m.packSize + 1}</span>
+                <span className="font-mono-num inline-flex items-center gap-1">
+                  <GoldAmount value={costs.pack.gold} iconClassName="w-3 h-3 text-amber-700" />
+                  <span>· {costs.pack.essence}e</span>
                 </span>
               </button>
             )}
@@ -1520,9 +1636,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   : 'bg-[#d8c8a8] border-[#9e8a69] opacity-65 cursor-not-allowed'
               }`}
             >
-              <span className="font-semibold">Arma / Garras (Nv.{m.weaponLevel})</span>
-              <span className="font-mono-num">
-                {costs.weapon.gold}o · {costs.weapon.materials}m · {costs.weapon.essence}e
+              <span className="font-semibold">Arma / Garras → Nv.{m.weaponLevel + 1}</span>
+              <span className="font-mono-num inline-flex items-center gap-1">
+                <GoldAmount value={costs.weapon.gold} iconClassName="w-3 h-3 text-amber-700" />
+                <span>· {costs.weapon.materials}m · {costs.weapon.essence}e</span>
               </span>
             </button>
 
@@ -1535,20 +1652,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   : 'bg-[#d8c8a8] border-[#9e8a69] opacity-65 cursor-not-allowed'
               }`}
             >
-              <span className="font-semibold">Armadura / Couro (Nv.{m.armorLevel})</span>
-              <span className="font-mono-num">
-                {costs.armor.gold}o · {costs.armor.materials}m · {costs.armor.essence}e
+              <span className="font-semibold">Armadura / Couro → Nv.{m.armorLevel + 1}</span>
+              <span className="font-mono-num inline-flex items-center gap-1">
+                <GoldAmount value={costs.armor.gold} iconClassName="w-3 h-3 text-amber-700" />
+                <span>· {costs.armor.materials}m · {costs.armor.essence}e</span>
               </span>
-            </button>
-          </div>
-
-          <div className="pt-2 border-t border-[#b59761]/35">
-            <button
-              onClick={() => onRemoveMonster(m.id)}
-              className="w-full flex items-center justify-center gap-1.5 py-1.5 bg-rose-900/15 hover:bg-rose-900/25 text-rose-900 font-semibold text-xs transition-colors cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              {m.isEvent ? 'Remover Ameaça' : 'Dispensar (devolve 40%)'}
             </button>
           </div>
         </div>

@@ -68,8 +68,19 @@ const TUTORIAL_STEPS = [
     points: [
       'Clique em uma masmorra para adicionar andares, subir o nível do chefe, melhorar tesouros e armadilhas.',
       'Na aba Masmorras, gerencie a fila de ameaças (pausar, reordenar, adicionar ou remover monstros).',
-      'Instalações fechadas por ataques piscam no mapa como lembrete para reabertura (minas, florestas e canalizadores nunca são fechados).',
-      'Acompanhe receitas, manutenção diária, salários e saúde do parque na aba Gerenciar.',
+      'Use o Raio Arcano (Essência + rolagem de d20) ao clicar em um invasor para enfraquecê-lo ou destruí-lo.',
+      'Acompanhe receitas, manutenção diária, salários e o Livro-Caixa auditável na aba Gerenciar.',
+    ],
+  },
+  {
+    icon: Shield,
+    title: '5. Dívida, Avisos de Falência e Game Over',
+    subtitle: 'Equilibre as contas antes de chegar a -10.000',
+    points: [
+      'Se o saldo ficar negativo, o parque entra em dívida e você receberá avisos e dicas de recuperação.',
+      'Os alertas se intensificam em -5.000 (alerta grave) e -8.000 (risco iminente de falência).',
+      'Game Over 1 (Falência): se a dívida atingir -10.000 de ouro, o parque encerra as atividades.',
+      'Game Over 2: se todos os aventureiros abandonarem o parque.',
     ],
   },
 ];

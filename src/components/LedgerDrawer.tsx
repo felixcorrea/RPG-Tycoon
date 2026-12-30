@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Award,
   BarChart3,
   CheckCircle2,
   Lock,
@@ -16,8 +17,18 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { BUILDINGS, DIFFICULTIES, DUNGEON_ORDER, EVENT_MONSTER_POOL, MONSTER_DEFS } from '../game/catalog';
 import {
+  BADGE_DEFS,
+  BUILDINGS,
+  DIFFICULTIES,
+  DUNGEON_ORDER,
+  EVENT_MONSTER_POOL,
+  GOLD_TX_LABELS,
+  MONSTER_DEFS,
+  formatGold,
+} from '../game/catalog';
+import {
+  getBadgeProgress,
   getBuildingDisplayName,
   getBuildingEffectiveStats,
   getDailyUpkeep,
@@ -25,9 +36,10 @@ import {
   getEventMonsterQueue,
 } from '../game/engine';
 import { GameState, MonsterKind, ParkRules, SelectedEntity } from '../game/types';
+import { GoldAmount } from './GoldAmount';
 import { BuildingSpriteThumb, HeroSpriteThumb, MonsterSpriteThumb } from './SpriteThumb';
 
-export type LedgerTab = 'manage' | 'favorites' | 'progress' | 'parties' | 'fallen' | 'logs';
+export type LedgerTab = 'manage' | 'favorites' | 'progress' | 'parties' | 'fallen' | 'badges' | 'logs';
 
 interface LedgerDrawerProps {
   open: boolean;
@@ -68,6 +80,7 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
 }) => {
   const [addKind, setAddKind] = useState<MonsterKind>(() => EVENT_MONSTER_POOL[0]?.kind ?? 'goblin');
   const [manageSort, setManageSort] = useState<'loss' | 'upkeepDay' | 'expense' | 'revenue'>('upkeepDay');
+  const [txFilter, setTxFilter] = useState<'all' | 'in' | 'out'>('all');
   if (!open) return null;
 
   const favorites = gameState.visitors.filter((v) => v.isFavorite);
@@ -91,6 +104,7 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
               { id: 'progress', label: 'Masmorras', icon: Swords },
               { id: 'parties', label: 'Bandos', icon: Users },
               { id: 'fallen', label: `Caídos (${fallen.length})`, icon: Skull },
+              { id: 'badges', label: `Emblemas (${(gameState.unlockedBadges || []).length})`, icon: Award },
               { id: 'logs', label: 'Crônica', icon: ScrollText },
             ] as const
           ).map((item) => {
@@ -136,7 +150,7 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
           const rows = gameState.buildings
             .filter((b) => {
               const def = BUILDINGS[b.defId];
-              return def && !def.isSpecial && def.category !== 'decor';
+              return def && (b.defId === 'portao_real' || (!def.isSpecial && def.category !== 'decor'));
             })
             .map((b) => {
               const def = BUILDINGS[b.defId];
@@ -233,21 +247,166 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
               <div className="grid grid-cols-2 gap-2">
                 <div className="p-2 bg-black/30 border border-emerald-500/30">
                   <div className="text-[10px] text-[#cbb996]">Receita Instalações</div>
-                  <div className="font-mono-num text-base font-bold text-emerald-300">+{totalRev}o</div>
+                  <div className="font-mono-num text-base font-bold text-emerald-300 flex items-center gap-1">
+                    +<GoldAmount value={totalRev} iconClassName="w-3.5 h-3.5 text-emerald-300" />
+                  </div>
                 </div>
                 <div className="p-2 bg-black/30 border border-rose-500/30">
                   <div className="text-[10px] text-[#cbb996]">Gastos (Manut.+Sal.)</div>
-                  <div className="font-mono-num text-base font-bold text-rose-300">-{totalExp}o</div>
+                  <div className="font-mono-num text-base font-bold text-rose-300 flex items-center gap-1">
+                    -<GoldAmount value={totalExp} iconClassName="w-3.5 h-3.5 text-rose-300" />
+                  </div>
                 </div>
                 <div className="p-2 bg-black/30 border border-amber-500/30">
                   <div className="text-[10px] text-[#cbb996]">Manutenção / Dia</div>
-                  <div className="font-mono-num text-sm font-bold text-amber-300">-{dailyUpkeep}o/dia</div>
+                  <div className="font-mono-num text-sm font-bold text-amber-300 flex items-center gap-1">
+                    -<GoldAmount value={dailyUpkeep} iconClassName="w-3 h-3 text-amber-300" />/dia
+                  </div>
                 </div>
                 <div className="p-2 bg-black/30 border border-sky-500/30">
                   <div className="text-[10px] text-[#cbb996]">Dívidas a Receber</div>
-                  <div className="font-mono-num text-sm font-bold text-sky-300">{totalDebt}o</div>
+                  <div className="font-mono-num text-sm font-bold text-sky-300">
+                    <GoldAmount value={totalDebt} iconClassName="w-3 h-3 text-sky-300" />
+                  </div>
                 </div>
               </div>
+
+              {/* Auditable Cashflow Ledger (Livro-Caixa) */}
+              {(() => {
+                const totals = gameState.goldTotals || {};
+                const entries = Object.entries(totals).filter(([, v]) => (v || 0) !== 0) as Array<[string, number]>;
+                const inflows = entries.filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+                const outflows = entries.filter(([, v]) => v < 0).sort((a, b) => a[1] - b[1]);
+                const sumIn = inflows.reduce((s, [, v]) => s + v, 0);
+                const sumOut = outflows.reduce((s, [, v]) => s + Math.abs(v), 0);
+                const startingGold =
+                  gameState.startingGold ?? Math.round(DIFFICULTIES[gameState.difficulty].starting.gold);
+                const allTx = gameState.goldTransactions || [];
+                const visibleTx = allTx.filter((tx) =>
+                  txFilter === 'in' ? tx.amount > 0 : txFilter === 'out' ? tx.amount < 0 : true
+                );
+
+                return (
+                  <div className="p-2.5 bg-black/35 border border-amber-500/35 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[#f5e6c4] text-[11px]">
+                        Auditoria de Ouro (Livro-Caixa)
+                      </span>
+                      <span className="text-[9.5px] font-mono-num text-emerald-300/90">
+                        Sem ouro passivo
+                      </span>
+                    </div>
+
+                    {/* Exact reconciliation bar */}
+                    <div className="grid grid-cols-4 gap-1 text-center font-mono-num text-[10px]">
+                      <div className="p-1 bg-black/30 border border-white/10">
+                        <div className="text-[#b8a582] text-[9px]">Inicial</div>
+                        <div className="text-[#f5e6c4] font-bold">{formatGold(startingGold)}</div>
+                      </div>
+                      <div className="p-1 bg-emerald-950/35 border border-emerald-500/30">
+                        <div className="text-emerald-200/80 text-[9px]">Entradas</div>
+                        <div className="text-emerald-300 font-bold">+{formatGold(sumIn)}</div>
+                      </div>
+                      <div className="p-1 bg-rose-950/35 border border-rose-500/30">
+                        <div className="text-rose-200/80 text-[9px]">Saídas</div>
+                        <div className="text-rose-300 font-bold">-{formatGold(sumOut)}</div>
+                      </div>
+                      <div className="p-1 bg-amber-950/40 border border-amber-400/40">
+                        <div className="text-amber-200/80 text-[9px]">Saldo</div>
+                        <div className={`font-bold ${gameState.resources.gold < 0 ? 'text-rose-300' : 'text-amber-200'}`}>
+                          {formatGold(gameState.resources.gold)}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Category totals */}
+                    <div className="grid grid-cols-2 gap-2 text-[10px] font-mono-num">
+                      <div className="space-y-0.5">
+                        <div className="text-emerald-300 font-semibold border-b border-emerald-500/25 pb-0.5">
+                          Entradas por origem
+                        </div>
+                        {inflows.length === 0 ? (
+                          <div className="text-[#9e8c6e]">Nenhuma entrada ainda.</div>
+                        ) : (
+                          inflows.map(([cat, val]) => (
+                            <div key={cat} className="flex justify-between gap-1 text-[#e8d9bc]">
+                              <span className="truncate">{GOLD_TX_LABELS[cat] || cat}</span>
+                              <span className="text-emerald-300 font-semibold shrink-0">+{formatGold(val)}</span>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                      <div className="space-y-0.5">
+                        <div className="text-rose-300 font-semibold border-b border-rose-500/25 pb-0.5">
+                          Saídas por destino
+                        </div>
+                        {outflows.length === 0 ? (
+                          <div className="text-[#9e8c6e]">Nenhuma saída ainda.</div>
+                        ) : (
+                          outflows.map(([cat, val]) => (
+                            <div key={cat} className="flex justify-between gap-1 text-[#e8d9bc]">
+                              <span className="truncate">{GOLD_TX_LABELS[cat] || cat}</span>
+                              <span className="text-rose-300 font-semibold shrink-0">{formatGold(val)}</span>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Filterable Transaction Statement */}
+                    <div className="pt-1.5 border-t border-white/10 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-semibold text-[#d9c59d]">
+                          Extrato ({visibleTx.length})
+                        </span>
+                        <div className="flex items-center gap-1 text-[9.5px]">
+                          {(
+                            [
+                              ['all', 'Todas'],
+                              ['in', 'Entradas'],
+                              ['out', 'Saídas'],
+                            ] as const
+                          ).map(([id, lbl]) => (
+                            <button
+                              key={id}
+                              onClick={() => setTxFilter(id)}
+                              className={`px-1.5 py-0.5 border cursor-pointer ${
+                                txFilter === id
+                                  ? 'bg-amber-800 border-amber-400 text-white'
+                                  : 'bg-black/30 border-white/15 text-[#cbb996] hover:text-white'
+                              }`}
+                            >
+                              {lbl}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="max-h-36 overflow-y-auto space-y-0.5 pr-1 font-mono-num text-[9.5px]">
+                        {visibleTx.length === 0 ? (
+                          <div className="text-[#9e8c6e] py-1">Sem transações registradas neste filtro.</div>
+                        ) : (
+                          visibleTx.slice(0, 60).map((tx) => (
+                            <div
+                              key={tx.id}
+                              className="flex items-center justify-between gap-2 py-0.5 border-b border-white/5"
+                            >
+                              <span className="text-[#9e8c6e] shrink-0">D{tx.day}</span>
+                              <span className="text-[#e8d9bc] truncate flex-1">{tx.label}</span>
+                              <span
+                                className={`font-bold shrink-0 ${
+                                  tx.amount >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                                }`}
+                              >
+                                {tx.amount >= 0 ? `+${formatGold(tx.amount)}` : formatGold(tx.amount)}
+                              </span>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Highlights: Biggest earner / spender */}
               <div className="grid grid-cols-2 gap-2 text-[10.5px]">
@@ -257,7 +416,7 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
                     {topEarner ? getBuildingDisplayName(topEarner.b) : '—'}
                   </div>
                   <div className="font-mono-num text-emerald-300 font-bold">
-                    {topEarner ? `${topEarner.rev}o` : '0o'}
+                    {topEarner ? formatGold(topEarner.rev) : '0'}
                   </div>
                 </div>
                 <div className="p-2 bg-rose-950/35 border border-rose-600/30">
@@ -266,7 +425,7 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
                     {topSpender ? getBuildingDisplayName(topSpender.b) : '—'}
                   </div>
                   <div className="font-mono-num text-rose-300 font-bold">
-                    {topSpender ? `-${topSpender.upkeepDay}o/dia` : '0o/dia'}
+                    {topSpender ? `-${formatGold(topSpender.upkeepDay)}/dia` : '0/dia'}
                   </div>
                 </div>
               </div>
@@ -580,9 +739,14 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
                                 #{idx + 1}
                               </span>
                               <MonsterSpriteThumb kind={kind} size={22} />
-                              <span className="text-[10.5px] text-[#f6e3d8] truncate">
-                                {def.name}
-                              </span>
+                              <div className="min-w-0">
+                                <span className="text-[10.5px] text-[#f6e3d8] truncate block">
+                                  {def.name} {def.canFly ? '🦅' : ''}
+                                </span>
+                                <span className="text-[9.5px] font-mono-num text-amber-300/90">
+                                  Nv.{def.baseLevel} · Poder {def.basePower} · Vida {def.baseHp}
+                                </span>
+                              </div>
                             </div>
                             <div className="flex items-center gap-0.5 shrink-0">
                               <button
@@ -937,6 +1101,58 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
         )}
 
         {/* === CRÔNICA === */}
+        {tab === 'badges' && (
+          <div className="space-y-2">
+            <div className="p-2 bg-black/30 border border-amber-500/25 flex items-center justify-between text-[11px]">
+              <span className="text-[#f4d996] font-display font-bold flex items-center gap-1.5">
+                <Award className="w-4 h-4 text-amber-400" />
+                Sistema de Emblemas
+              </span>
+              <span className="font-mono-num text-amber-300 font-semibold">
+                {(gameState.unlockedBadges || []).length}/{BADGE_DEFS.length}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-1.5">
+              {BADGE_DEFS.map((b) => {
+                const unlocked = (gameState.unlockedBadges || []).includes(b.id);
+                const prog = Math.min(b.goal, getBadgeProgress(gameState, b.id));
+                const pct = Math.min(100, Math.round((prog / Math.max(1, b.goal)) * 100));
+                return (
+                  <div
+                    key={b.id}
+                    className={`p-2 border ${
+                      unlocked
+                        ? 'bg-amber-950/50 border-amber-400/70 text-[#fff3cc]'
+                        : 'bg-black/25 border-amber-500/15 text-[#c7b79b]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[11.5px] flex items-center gap-1.5">
+                        {unlocked ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                        ) : (
+                          <Lock className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                        )}
+                        {b.name}
+                      </span>
+                      <span className="font-mono-num text-[10px]">
+                        {formatGold(prog)}/{formatGold(b.goal)}
+                      </span>
+                    </div>
+                    <p className="text-[10px] opacity-85 mt-0.5">{b.description}</p>
+                    <div className="w-full h-1.5 bg-black/50 mt-1.5 overflow-hidden">
+                      <div
+                        className={`h-full transition-all ${unlocked ? 'bg-amber-400' : 'bg-emerald-600/80'}`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {tab === 'logs' && (
           <div className="space-y-1.5">
             {gameState.logs.map((log) => (

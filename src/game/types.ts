@@ -253,6 +253,8 @@ export interface BuildingDef {
   sellsFishingRod?: boolean;
   wildlifeBreedKind?: 'land' | 'fish';
   minReputation?: number;
+  isObstacle?: boolean;
+  blocksMovement?: boolean;
   accentColor: string;
 }
 
@@ -320,8 +322,9 @@ export interface BuildingInstance {
   wildlifeLevel?: number;
   // Universal building merge (1 = base, 2..4 = fused upgraded tiers)
   mergeTier?: number;
-  // Closed by monster event alert
+  // Closed by monster event alert / manual reason
   closedByEvent?: boolean;
+  closedReason?: string;
   // Visual state
   raidFlash: number;
   builtAtDay: number;
@@ -338,6 +341,7 @@ export interface MonsterDef {
   isAquatic: boolean;
   isDesert?: boolean;
   isCalamity?: boolean;
+  canFly?: boolean;
   footprint?: 1 | 2;
   essenceDrop: number;
   goldDrop: number;
@@ -362,6 +366,7 @@ export interface MonsterUnit {
   respawnTimer: number; // >0 when defeated and recovering
   isAquatic: boolean;
   isCalamity?: boolean;
+  canFly?: boolean;
   footprint?: 1 | 2;
   isEvent: boolean;
   patrolPhase: number;
@@ -629,8 +634,118 @@ export interface GameState {
   dailyRevenueAccum?: number;
   dailyExpenseAccum?: number;
   dailyHistory?: DailyHistoryEntry[];
+  lightningLevel?: number;
+  lightningKills?: number;
+  peakVisitors?: number;
+  totalMonstersKilled?: number;
+  unlockedBadges?: string[];
+  debtWarningShown?: boolean;
+  debtAlertStage?: number;
+  gameOver?: boolean;
+  gameOverReason?: 'bankruptcy' | 'all_abandoned' | null;
+  tutorialDismissed?: boolean;
+  lightningEffects?: LightningStrikeEffect[];
+  startingGold?: number;
+  goldTransactions?: GoldTransaction[];
+  goldTotals?: Partial<Record<GoldTxCategory, number>>;
   gatePos: { x: number; y: number };
   graveyardPos: { x: number; y: number };
+}
+
+export type GoldTxCategory =
+  | 'gate'
+  | 'fee'
+  | 'duel'
+  | 'debt_repaid'
+  | 'mine_work'
+  | 'bounty'
+  | 'refund'
+  | 'wage'
+  | 'upkeep'
+  | 'build'
+  | 'expansion'
+  | 'upgrade'
+  | 'monster'
+  | 'theft';
+
+export interface GoldTransaction {
+  id: string;
+  day: number;
+  amount: number; // + entrada, - saída
+  category: GoldTxCategory;
+  label: string;
+}
+
+export interface BadgeDef {
+  id: string;
+  name: string;
+  description: string;
+  category: 'population' | 'wealth' | 'combat' | 'park';
+  goal: number;
+  icon: 'users' | 'coins' | 'swords' | 'skull' | 'zap' | 'crown' | 'building' | 'calendar' | 'briefcase';
+}
+
+export interface LightningStrikeEffect {
+  x: number;
+  y: number;
+  life: number;
+  maxLife: number;
+  crit?: boolean;
+  missed?: boolean;
+}
+
+export interface LightningRollResult {
+  ok: boolean;
+  hit: boolean;
+  crit: boolean;
+  roll: number;
+  dc: number;
+  damage: number;
+  diceRolls: number[];
+  monsterName: string;
+  killed: boolean;
+  remainingHp: number;
+  essenceCost: number;
+  message: string;
+}
+
+export interface SaveSlotMeta {
+  slot: 1 | 2 | 3;
+  exists: boolean;
+  parkName?: string;
+  day?: number;
+  gold?: number;
+  aliveCount?: number;
+  difficulty?: Difficulty;
+  savedAt?: number;
+}
+
+export type RatingFactorId =
+  | 'prices'
+  | 'weak_enemies'
+  | 'strong_challenges'
+  | 'food'
+  | 'rest'
+  | 'wages'
+  | 'fallen';
+
+export interface RatingFactor {
+  id: RatingFactorId;
+  label: string;
+  impact: number;
+  summary: string;
+  suggestion?: string;
+}
+
+export interface ParkRatingReport {
+  average: number;
+  totalAlive: number;
+  satisfiedCount: number;
+  neutralCount: number;
+  dissatisfiedCount: number;
+  factors: RatingFactor[];
+  topDissatisfactionCauses: RatingFactor[];
+  suggestions: string[];
 }
 
 export interface UISnapshot {
@@ -676,4 +791,13 @@ export interface UISnapshot {
   season: SeasonId;
   weather: WeatherId;
   dailyHistory: DailyHistoryEntry[];
+  lightningLevel: number;
+  lightningKills: number;
+  peakVisitors: number;
+  totalMonstersKilled: number;
+  unlockedBadges: string[];
+  debtAlertStage: number;
+  gameOver: boolean;
+  gameOverReason: 'bankruptcy' | 'all_abandoned' | null;
+  tutorialDismissed: boolean;
 }

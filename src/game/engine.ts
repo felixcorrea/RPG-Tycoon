@@ -1,9 +1,9 @@
 import {
   ATTR_SHORT,
+  BADGE_DEFS,
   BUILDINGS,
   CLASS_INFO,
   CURSE_NAMES,
-  DAYS_PER_SEASON,
   DIFFICULTIES,
   DUNGEON_ORDER,
   EVENT_MONSTER_POOL,
@@ -25,12 +25,10 @@ import {
   RACES,
   RACE_SKIN_COLORS,
   SAND_COST,
-  SEASON_ORDER,
-  SEASONS,
   STAT_GEAR_POOL,
   SURNAMES,
   WATER_COST,
-  WEATHERS,
+  formatGold,
 } from './catalog';
 import { sound } from './sound';
 import {
@@ -47,18 +45,23 @@ import {
   FactionId,
   GameState,
   Gender,
+  GoldTxCategory,
   HuntStats,
+  LightningRollResult,
   LogEntry,
   MonsterKind,
   MonsterSpawnConfig,
   MonsterUnit,
+  ParkRatingReport,
   ParkRules,
   Party,
+  RatingFactor,
   SeasonId,
   WeatherId,
   Race,
   ReputationBreakdown,
   Resources,
+  SaveSlotMeta,
   Tile,
   UISnapshot,
   Visitor,
@@ -67,7 +70,56 @@ import {
 } from './types';
 
 const SAVE_KEY = 'cidadela_dos_herois_save_v2';
+const SAVE_SLOT_PREFIX = 'rpg_tycoon2_save_slot_';
 const DAY_DURATION_SEC = 102; // Slower, more comfortable in-game day pace at 1x
+export const BANKRUPTCY_DEBT_THRESHOLD = -10000;
+export const DEBT_WARN_HIGH_THRESHOLD = -5000;
+export const DEBT_WARN_CRITICAL_THRESHOLD = -8000;
+
+export function getDebtAlertStage(gold: number): number {
+  if (gold <= BANKRUPTCY_DEBT_THRESHOLD) return 4;
+  if (gold <= DEBT_WARN_CRITICAL_THRESHOLD) return 3;
+  if (gold <= DEBT_WARN_HIGH_THRESHOLD) return 2;
+  if (gold < 0) return 1;
+  return 0;
+}
+
+export function getDebtRecoveryTips(state: GameState): string[] {
+  const tips: string[] = [];
+  const openBuildings = state.buildings.filter(
+    (b) => b.isOpen && state.tiles[b.y]?.[b.x]?.unlocked && b.defId !== 'portao_real' && b.defId !== 'cemiterio'
+  );
+  const idleCostly = openBuildings
+    .filter((b) => (b.occupantIds?.length || 0) === 0 && getBuildingEffectiveStats(state, b).upkeepPerDay > 0)
+    .sort((a, b) => getBuildingEffectiveStats(state, b).upkeepPerDay - getBuildingEffectiveStats(state, a).upkeepPerDay);
+  if (idleCostly.length > 0) {
+    const top = idleCostly[0];
+    const upkeep = getBuildingEffectiveStats(state, top).upkeepPerDay;
+    tips.push(
+      `Feche instalações ociosas como ${getBuildingDisplayName(top)} (custa ${formatGold(upkeep)}/dia e está vazia).`
+    );
+  }
+  const hasHighWages = state.buildings.some((b) => {
+    const def = BUILDINGS[b.defId];
+    return isWorkBuilding(def) && b.isOpen && getWorkWage(b) > getFairWage(def);
+  });
+  if (hasHighWages) {
+    tips.push('Reduza temporariamente os salários nos campos de trabalho acima do justo.');
+  }
+  const gate = state.buildings.find((b) => b.defId === 'portao_real');
+  const gateFee = Math.max(0, Math.round(gate?.fee || 0));
+  if (gateFee < 12) {
+    tips.push(`Considere aumentar a taxa de entrada no Portão Real (atual: ${formatGold(gateFee)}).`);
+  }
+  const deadCount = state.visitors.filter((v) => !v.alive && !v.permanentlyDead).length;
+  if (deadCount > 0) {
+    tips.push(`Há ${deadCount} herói(s) caído(s) sem gastar ouro — ressuscite-os para retomar a receita.`);
+  }
+  if (tips.length < 2) {
+    tips.push('Abra a aba Gerenciar → Livro-Caixa para cortar as maiores despesas diárias.');
+  }
+  return tips.slice(0, 3);
+}
 
 let idCounter = 1;
 function uid(prefix: string): string {
@@ -124,32 +176,11 @@ export function getVisitorAttrMod(v: Visitor, attr: AttributeKey): number {
   return getAttrMod(getEffectiveAttr(v, attr));
 }
 
-export function getSeasonForDay(day: number): SeasonId {
-  const idx = Math.floor(Math.max(0, day - 1) / DAYS_PER_SEASON) % SEASON_ORDER.length;
-  return SEASON_ORDER[idx];
+export function getSeasonForDay(_day: number): SeasonId {
+  return 'primavera';
 }
 
-export function pickWeatherForSeason(season: SeasonId): WeatherId {
-  const r = Math.random();
-  if (season === 'inverno') {
-    if (r < 0.42) return 'neve';
-    if (r < 0.62) return 'neblina';
-    return 'sol';
-  }
-  if (season === 'outono') {
-    if (r < 0.34) return 'chuva';
-    if (r < 0.54) return 'neblina';
-    if (r < 0.64) return 'tempestade';
-    return 'sol';
-  }
-  if (season === 'primavera') {
-    if (r < 0.28) return 'chuva';
-    if (r < 0.38) return 'neblina';
-    return 'sol';
-  }
-  // verao
-  if (r < 0.14) return 'tempestade';
-  if (r < 0.24) return 'chuva';
+export function pickWeatherForSeason(_season: SeasonId): WeatherId {
   return 'sol';
 }
 
@@ -217,6 +248,29 @@ function recordDiceRoll(
   return entry;
 }
 
+export function recordGoldTx(
+  state: GameState,
+  delta: number,
+  category: GoldTxCategory,
+  label: string
+) {
+  const rounded = Math.round(delta);
+  if (rounded === 0) return;
+  if (!state.goldTotals) state.goldTotals = {};
+  state.goldTotals[category] = (state.goldTotals[category] || 0) + rounded;
+  if (!Array.isArray(state.goldTransactions)) state.goldTransactions = [];
+  state.goldTransactions.unshift({
+    id: uid('tx'),
+    day: state.day,
+    amount: rounded,
+    category,
+    label,
+  });
+  if (state.goldTransactions.length > 140) {
+    state.goldTransactions.length = 140;
+  }
+}
+
 function grantVisitorGold(state: GameState, v: Visitor, amount: number, sourceLabel?: string) {
   const gain = Math.max(0, Math.round(amount));
   if (gain <= 0) return;
@@ -227,9 +281,10 @@ function grantVisitorGold(state: GameState, v: Visitor, amount: number, sourceLa
     v.debtGold -= payBack;
     state.resources.gold += payBack;
     state.totalRevenue += payBack;
+    recordGoldTx(state, payBack, 'debt_repaid', `Dívida quitada: ${v.name}`);
     if (v.debtGold <= 0) {
       addThought(v, `Quitei toda a minha dívida de ressurreição com o parque!`, state.day);
-      addLog(state, 'info', `${v.name} quitou sua dívida de ressurreição (+${payBack}o ao parque).`, v.id, 'visitor');
+      addLog(state, 'info', `${v.name} quitou sua dívida de ressurreição (+${formatGold(payBack)} ouro ao parque).`, v.id, 'visitor');
     } else if (sourceLabel) {
       addThought(v, `Paguei ${payBack}o da minha dívida (resta ${v.debtGold}o).`, state.day);
     }
@@ -339,21 +394,21 @@ export function getBuildingEffectiveStats(state: GameState, b: BuildingInstance)
   const mergeTier = Math.max(1, Math.min(4, b.mergeTier || 1));
   const wildlifeLevel = Math.max(0, b.wildlifeLevel || 0);
   const diffMult = DIFFICULTIES[state.difficulty].upkeepMult;
-  const seasonDef = SEASONS[state.season || getSeasonForDay(state.day)];
   const baseUpkeep = def?.upkeepPerDay || 0;
+  // Estabelecimentos fechados param de gastar com manutenção!
   const upkeepPerDay =
-    baseUpkeep > 0 || wildlifeLevel > 0
+    !b.isOpen
+      ? 0
+      : baseUpkeep > 0 || wildlifeLevel > 0
       ? Math.round((baseUpkeep * (1 + (mergeTier - 1) * 0.55) + wildlifeLevel * 3) * diffMult)
       : 0;
   const baseCap = def?.capacity || 1;
   const capacity = baseCap + (mergeTier - 1) * Math.max(1, Math.ceil(baseCap * 0.6));
   const yieldMult = 1 + (mergeTier - 1) * 0.75;
-  const woodSeasonMult = b.defId === 'bosque' || b.defId === 'floresta' ? seasonDef.woodMult : 1;
-  const mineSeasonMult = b.defId === 'mina_ouro' || b.defId === 'mina_gemas' ? seasonDef.mineMult : 1;
-  const woodYield = def?.woodYield ? Math.round(def.woodYield * yieldMult * woodSeasonMult) : 0;
-  const workGoldYield = def?.workGoldYield ? Math.round(def.workGoldYield * yieldMult * mineSeasonMult) : 0;
+  const woodYield = def?.woodYield ? Math.round(def.woodYield * yieldMult) : 0;
+  const workGoldYield = def?.workGoldYield ? Math.round(def.workGoldYield * yieldMult) : 0;
   const workMaterialsYield = def?.workMaterialsYield
-    ? Math.round(def.workMaterialsYield * yieldMult * woodSeasonMult)
+    ? Math.round(def.workMaterialsYield * yieldMult)
     : woodYield;
   const workEssenceYield = def?.workEssenceYield
     ? Math.max(def.workEssenceYield, Math.round(def.workEssenceYield * yieldMult))
@@ -362,10 +417,8 @@ export function getBuildingEffectiveStats(state: GameState, b: BuildingInstance)
   const fairWage = getFairWage(def);
   const workWage = getWorkWage(b);
   const isLowWage = workSite && b.isOpen && workWage < fairWage;
-  const shopSeasonMult = def?.category === 'shop' ? seasonDef.shopMult : 1;
-  const passiveGold = def?.passiveGold
-    ? Math.round(def.passiveGold * (1 + (mergeTier - 1) * 0.7) * mineSeasonMult * shopSeasonMult)
-    : 0;
+  // Sem ganho passivo de ouro: todo ouro vem de cobranças ou trabalho remunerado!
+  const passiveGold = 0;
   const passiveMaterials = def?.passiveMaterials
     ? Math.round(def.passiveMaterials * (1 + (mergeTier - 1) * 0.7))
     : 0;
@@ -440,6 +493,7 @@ export function upgradeWildlifeBuilding(
     return { ok: false, message: 'Recursos insuficientes.' };
   }
   deductResources(state.resources, cost);
+  if (cost.gold > 0) recordGoldTx(state, -cost.gold, 'upgrade', `Upgrade: ${getBuildingDisplayName(b)}`);
   b.wildlifeLevel = (b.wildlifeLevel || 0) + 1;
   const eff = getBuildingEffectiveStats(state, b);
   addFloat(state, b.x, b.y, `Criadouro Nv.${b.wildlifeLevel}!`, '#9bf07f', 48);
@@ -461,7 +515,7 @@ export function upgradeWildlifeBuilding(
 
 export function findMergeCandidate(state: GameState, b: BuildingInstance): BuildingInstance | null {
   const def = BUILDINGS[b.defId];
-  if (!def || def.isSpecial) return null;
+  if (!def || def.isSpecial || def.category === 'decor') return null;
   const myTier = b.mergeTier || 1;
   if (myTier >= 4) return null;
   const dirs = [
@@ -490,7 +544,9 @@ export function mergeBuildings(
   const target = state.buildings.find((x) => x.id === targetId);
   if (!target) return { ok: false, message: 'Construção não encontrada.' };
   const def = BUILDINGS[target.defId];
-  if (!def || def.isSpecial) return { ok: false, message: 'Esta estrutura não pode ser fundida.' };
+  if (!def || def.isSpecial || def.category === 'decor') {
+    return { ok: false, message: 'Árvores e decorações não podem ser fundidas ou evoluídas.' };
+  }
   const source = sourceId
     ? state.buildings.find((x) => x.id === sourceId)
     : findMergeCandidate(state, target);
@@ -592,6 +648,7 @@ export function upgradeDungeon(
     return { ok: false, message: 'Recursos insuficientes.' };
   }
   deductResources(state.resources, cost);
+  if (cost.gold > 0) recordGoldTx(state, -cost.gold, 'upgrade', `Masmorra (${kind}): ${getBuildingDisplayName(b)}`);
   if (kind === 'floor') {
     b.extraFloors = (b.extraFloors || 0) + 1;
     const st = getDungeonEffectiveStats(b);
@@ -646,8 +703,25 @@ export function getSectorCost(sector: ExpansionSector, difficulty: Difficulty): 
 
 export function isSectorAvailable(state: GameState, sector: ExpansionSector): boolean {
   if (sector.unlocked) return false;
-  if (!sector.requires || sector.requires.length === 0) return true;
-  return sector.requires.every((reqId) => state.sectors.find((s) => s.id === reqId)?.unlocked);
+  // Permite expandir se QUALQUER setor exigido já estiver desbloqueado OU se houver qualquer célula adjacente desbloqueada!
+  if (sector.requires && sector.requires.length > 0) {
+    if (sector.requires.some((reqId) => state.sectors.find((s) => s.id === reqId)?.unlocked)) {
+      return true;
+    }
+  }
+  for (let y = sector.minY; y <= sector.maxY; y++) {
+    for (let x = sector.minX; x <= sector.maxX; x++) {
+      if (
+        (y === sector.minY && state.tiles[y - 1]?.[x]?.unlocked) ||
+        (y === sector.maxY && state.tiles[y + 1]?.[x]?.unlocked) ||
+        (x === sector.minX && state.tiles[y]?.[x - 1]?.unlocked) ||
+        (x === sector.maxX && state.tiles[y]?.[x + 1]?.unlocked)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 export function getBuildingDisplayName(b: BuildingInstance): string {
@@ -1042,7 +1116,7 @@ export function createInitialGameState(difficulty: Difficulty = 'normal'): GameS
   const tiles = buildInitialTiles(sectors);
   const diff = DIFFICULTIES[difficulty];
 
-  const gatePos = { x: 23, y: 29 };
+  const gatePos = { x: 29, y: 29 };
   const graveyardPos = { x: 19, y: 20 };
 
   const state: GameState = {
@@ -1056,6 +1130,9 @@ export function createInitialGameState(difficulty: Difficulty = 'normal'): GameS
     dayProgress: 0.22, // sunlit mid-morning!
     timeElapsed: 0,
     resources: { ...diff.starting },
+    startingGold: diff.starting.gold,
+    goldTransactions: [],
+    goldTotals: {},
     parkPrestige: difficulty === 'bebezinho' ? 80 : difficulty === 'hardcore' ? 25 : 45,
     parkRating: difficulty === 'bebezinho' ? 90 : difficulty === 'hardcore' ? 58 : 72,
     gridSize: GRID_SIZE,
@@ -1100,12 +1177,24 @@ export function createInitialGameState(difficulty: Difficulty = 'normal'): GameS
         aliveCount: difficulty === 'hardcore' ? 4 : 7,
       },
     ],
+    lightningLevel: 1,
+    lightningKills: 0,
+    peakVisitors: difficulty === 'hardcore' ? 4 : 7,
+    totalMonstersKilled: 0,
+    gameOver: false,
+    gameOverReason: null,
+    unlockedBadges: [],
+    debtWarningShown: false,
+    debtAlertStage: 0,
+    tutorialDismissed: false,
+    lightningEffects: [],
     gatePos,
     graveyardPos,
   };
   ensureEventQueue(state);
 
   // Carve main cobblestone road network inside central valley (x:18..29, y:18..29)
+  // Entrada do parque agora na ponta sudeste (29, 29), conectada à estrada principal!
   for (let y = 20; y <= 29; y++) {
     state.tiles[y][23].hasPath = true;
     state.tiles[y][24].hasPath = y >= 23 && y <= 26;
@@ -1116,8 +1205,15 @@ export function createInitialGameState(difficulty: Difficulty = 'normal'): GameS
   for (let x = 20; x <= 27; x++) {
     state.tiles[21][x].hasPath = true;
   }
+  for (let x = 23; x <= 29; x++) {
+    state.tiles[29][x].hasPath = true;
+  }
+  state.tiles[28][28].hasPath = true;
+  state.tiles[28][27].hasPath = true;
+  state.tiles[28][23].hasPath = true;
   state.tiles[27][22].hasPath = true;
   state.tiles[27][25].hasPath = true;
+  state.tiles[27][26].hasPath = true;
   state.tiles[26][22].hasPath = true;
   state.tiles[26][25].hasPath = true;
   state.tiles[25][22].hasPath = true;
@@ -1176,10 +1272,11 @@ export function createInitialGameState(difficulty: Difficulty = 'normal'): GameS
     placeStarterBuilding(state, 'bosque', 28, 23);
   }
 
-  // Scenery & atmosphere
+  // Scenery & natural obstacles (pedras e buracos bloqueiam passagem terrestre!)
   placeStarterBuilding(state, 'carvalho', 19, 27);
   placeStarterBuilding(state, 'carvalho', 28, 20);
-  placeStarterBuilding(state, 'carvalho', 28, 28);
+  placeStarterBuilding(state, 'pedra_grande', 28, 27);
+  placeStarterBuilding(state, 'buraco', 18, 28);
   placeStarterBuilding(state, 'cipreste', 18, 22);
   placeStarterBuilding(state, 'cipreste', 22, 19);
   placeStarterBuilding(state, 'cipreste', 24, 19);
@@ -1228,6 +1325,8 @@ export function createInitialGameState(difficulty: Difficulty = 'normal'): GameS
           const density = grove > 0.32 ? 0.30 : grove > -0.15 ? 0.08 : 0.025;
           if (Math.random() < density) {
             placeStarterBuilding(state, Math.random() < 0.60 ? 'carvalho' : 'cipreste', x, y);
+          } else if (Math.random() < 0.026) {
+            placeStarterBuilding(state, Math.random() < 0.65 ? 'pedra_grande' : 'buraco', x, y);
           }
         }
       }
@@ -1384,21 +1483,272 @@ export function recalculateParkPrestige(state: GameState) {
   };
   state.reputationBreakdown = breakdown;
 
-  if (alive.length > 0) {
-    const healthPenalty =
-      closedPenalty * 0.6 +
-      bankruptcyPenalty * 0.9 +
-      Math.min(28, deadCount * 4) +
-      Math.min(22, monsterPenalty * 0.45) +
-      Math.min(18, huntPenalty * 0.5) +
-      Math.min(18, (state.departuresCount || 0) * 2.5) +
-      Math.min(14, lowWagePenalty * 0.45);
-    state.parkRating = Math.round(
-      clamp(avgMood * 0.85 + Math.min(24, finalPrestige * 0.08) - healthPenalty, 5, 100)
-    );
-  } else {
-    state.parkRating = Math.round(clamp(45 - totalPenalty * 0.5, 5, 100));
+  const ratingReport = computeParkRatingReport(state);
+  state.parkRating = ratingReport.average;
+}
+
+export function computeParkRatingReport(state: GameState): ParkRatingReport {
+  const diff = DIFFICULTIES[state.difficulty];
+  const alive = state.visitors.filter((v) => v.alive);
+  const deadCount = state.visitors.filter((v) => !v.alive && !v.permanentlyDead).length;
+  const openBuildings = state.buildings.filter(
+    (b) => b.isOpen && state.tiles[b.y]?.[b.x]?.unlocked
+  );
+  const avgHeroLevel =
+    alive.length > 0 ? alive.reduce((sum, v) => sum + v.level, 0) / alive.length : 1;
+
+  // 1) Preços dos serviços e taxa de entrada
+  const tolerance = diff.feeToleranceMult || 1;
+  const overpricedServices: Array<{ name: string; fee: number; fair: number; ratio: number }> = [];
+  let feeRatioSum = 0;
+  let feeCount = 0;
+  for (const b of openBuildings) {
+    const def = BUILDINGS[b.defId];
+    if (!def || def.defaultFee <= 0) continue;
+    const fair = Math.max(1, Math.round(def.defaultFee * tolerance));
+    const fee = b.fee ?? def.defaultFee;
+    const ratio = fee / fair;
+    feeRatioSum += ratio;
+    feeCount += 1;
+    if (ratio > 1.2) {
+      overpricedServices.push({
+        name: getBuildingDisplayName(b),
+        fee,
+        fair,
+        ratio,
+      });
+    }
   }
+  overpricedServices.sort((a, b) => b.ratio - a.ratio);
+  const avgFeeRatio = feeCount > 0 ? feeRatioSum / feeCount : 1;
+  let priceImpact = 0;
+  let priceSummary = 'Preços dos serviços e da entrada estão equilibrados.';
+  let priceSuggestion: string | undefined;
+  if (avgFeeRatio > 1.15 || overpricedServices.length > 0) {
+    const excessPenalty = Math.max(0, (avgFeeRatio - 1.05) * 32);
+    const countPenalty = overpricedServices.length * 2.5;
+    priceImpact = -Math.min(28, Math.round(excessPenalty + countPenalty));
+    const topNames = overpricedServices
+      .slice(0, 2)
+      .map((s) => `${s.name} (${formatGold(s.fee)})`)
+      .join(', ');
+    priceSummary = topNames
+      ? `Serviços acima do valor justo: ${topNames}.`
+      : 'A média das taxas cobradas está alta para os aventureiros.';
+    priceSuggestion = topNames
+      ? `Abaixe os preços de ${topNames} e revise a taxa do Portão Real.`
+      : 'Abaixe os preços dos serviços e da entrada para recuperar a satisfação.';
+  } else if (avgFeeRatio <= 0.88 && feeCount > 0) {
+    priceImpact = Math.min(10, Math.round((1 - avgFeeRatio) * 28));
+    priceSummary = 'Preços acessíveis agradam os aventureiros.';
+  }
+
+  // 2) Inimigos fracos demais / tédio
+  const activeMonsters = state.monsters.filter((m) => m.respawnTimer <= 0 && !m.isAquatic);
+  const weakMonsters = activeMonsters.filter((m) => m.level <= avgHeroLevel - 2);
+  let weakImpact = 0;
+  let weakSummary = 'O nível dos inimigos acompanha bem a média dos aventureiros.';
+  let weakSuggestion: string | undefined;
+  if (weakMonsters.length >= 2 || (activeMonsters.length > 0 && weakMonsters.length / activeMonsters.length >= 0.5 && avgHeroLevel >= 3)) {
+    weakImpact = -Math.min(18, Math.round(weakMonsters.length * 2.8));
+    weakSummary = `${weakMonsters.length} inimigo(s) estão muito fracos para o nível médio (${avgHeroLevel.toFixed(1)}).`;
+    weakSuggestion =
+      'Evolua os monstros fracos ou adicione ameaças e masmorras compatíveis com o nível dos heróis.';
+  } else if (activeMonsters.length > 0 && weakMonsters.length === 0) {
+    weakImpact = 4;
+    weakSummary = 'Nenhum excesso de inimigos fracos; os combates rendem boas histórias.';
+  }
+
+  // 3) Desafios fortes demais / perigo excessivo
+  const strongMonsters = activeMonsters.filter(
+    (m) => m.level >= avgHeroLevel + 3 || (m.isCalamity && avgHeroLevel < 6)
+  );
+  const hardDungeons = openBuildings.filter((b) => {
+    const def = BUILDINGS[b.defId];
+    return def?.category === 'dungeon' && (def.recommendedMinLevel || 1) >= avgHeroLevel + 3;
+  });
+  let strongImpact = 0;
+  let strongSummary = 'Nenhum desafio excessivamente perigoso no momento.';
+  let strongSuggestion: string | undefined;
+  if (strongMonsters.length > 0 || hardDungeons.length > 0) {
+    const rawStrong = strongMonsters.reduce((sum, m) => sum + (m.isCalamity ? 9 : 4.5), 0) + hardDungeons.length * 3;
+    strongImpact = -Math.min(26, Math.round(rawStrong));
+    const parts: string[] = [];
+    if (strongMonsters.length > 0) parts.push(`${strongMonsters.length} monstro(s) muito forte(s)`);
+    if (hardDungeons.length > 0) parts.push(`${hardDungeons.length} masmorra(s) avançada(s)`);
+    strongSummary = `${parts.join(' e ')} intimidam heróis de nível médio ${avgHeroLevel.toFixed(1)}.`;
+    strongSuggestion =
+      'Use o Raio Arcano em invasores fortes, construa treinamentos/lojas ou abra desafios mais leves.';
+  }
+
+  // 4) Oferta de alimentos e caça
+  const foodBuildings = openBuildings.filter((b) => BUILDINGS[b.defId]?.servesMeal);
+  const foodCapacity = foodBuildings.reduce((s, b) => s + getBuildingEffectiveStats(state, b).capacity, 0);
+  const preyCount = (state.animals || []).filter((a) => !a.isAquatic).length;
+  const avgHunger =
+    alive.length > 0 ? alive.reduce((s, v) => s + v.hunger, 0) / alive.length : 15;
+  const hasCriadouro = openBuildings.some((b) => b.defId === 'criadouro_caca');
+  let foodImpact = 0;
+  let foodSummary = 'Oferta de alimentos e caça suficiente para o público.';
+  let foodSuggestion: string | undefined;
+  if (foodBuildings.length === 0 || avgHunger > 55 || (foodCapacity < alive.length * 0.35 && alive.length >= 6) || (preyCount < 3 && !hasCriadouro)) {
+    let pen = 0;
+    if (foodBuildings.length === 0) pen += 12;
+    else if (foodCapacity < alive.length * 0.35 && alive.length >= 6) pen += 6;
+    if (avgHunger > 55) pen += Math.round((avgHunger - 50) * 0.35);
+    if (preyCount < 3 && !hasCriadouro) pen += 5;
+    foodImpact = -Math.min(24, Math.max(4, pen));
+    foodSummary =
+      foodBuildings.length === 0
+        ? 'Não há taverna ou local aberto servindo refeições.'
+        : `Fome média em ${Math.round(avgHunger)}% · capacidade alimentar ${foodCapacity} · caça viva ${preyCount}.`;
+    foodSuggestion =
+      preyCount < 3 && !hasCriadouro
+        ? 'Construa uma Casa de Criação de caça e mais tavernas para alimentar os aventureiros.'
+        : 'Construa ou reabra tavernas/cozinhas para ampliar a oferta de alimentos.';
+  } else if (avgHunger < 35 && foodBuildings.length > 0) {
+    foodImpact = 7;
+    foodSummary = `Boa oferta de refeições (${foodBuildings.length} local(is)) e fome baixa (${Math.round(avgHunger)}%).`;
+  }
+
+  // 5) Locais para descanso
+  const restBuildings = openBuildings.filter((b) => BUILDINGS[b.defId]?.category === 'camp');
+  const restCapacity = restBuildings.reduce((s, b) => s + getBuildingEffectiveStats(state, b).capacity, 0);
+  const avgEnergy =
+    alive.length > 0 ? alive.reduce((s, v) => s + v.energy, 0) / alive.length : 80;
+  let restImpact = 0;
+  let restSummary = 'Locais para descanso atendem bem os visitantes.';
+  let restSuggestion: string | undefined;
+  if (restBuildings.length === 0 || avgEnergy < 48 || (restCapacity < alive.length * 0.35 && alive.length >= 6)) {
+    let pen = 0;
+    if (restBuildings.length === 0) pen += 11;
+    else if (restCapacity < alive.length * 0.35 && alive.length >= 6) pen += 6;
+    if (avgEnergy < 48) pen += Math.round((50 - avgEnergy) * 0.35);
+    restImpact = -Math.min(22, Math.max(4, pen));
+    restSummary =
+      restBuildings.length === 0
+        ? 'Não há acampamento ou pousada aberta para descanso.'
+        : `Energia média em ${Math.round(avgEnergy)}% · ${restCapacity} vaga(s) de descanso para ${alive.length} herói(s).`;
+    restSuggestion = 'Construa ou amplie acampamentos e pousadas para oferecer mais descanso.';
+  } else if (avgEnergy >= 65 && restBuildings.length > 0) {
+    restImpact = 6;
+    restSummary = `Heróis bem descansados (energia média ${Math.round(avgEnergy)}%) com ${restCapacity} vaga(s).`;
+  }
+
+  // 6) Salários dos locais de trabalho
+  const lowWageSites: string[] = [];
+  let rawWagePen = 0;
+  let workSiteCount = 0;
+  for (const b of openBuildings) {
+    const def = BUILDINGS[b.defId];
+    if (!isWorkBuilding(def)) continue;
+    workSiteCount += 1;
+    const fair = getFairWage(def);
+    const wage = getWorkWage(b);
+    if (wage < fair) {
+      lowWageSites.push(getBuildingDisplayName(b));
+      rawWagePen += (fair - wage) * 0.7;
+    }
+  }
+  let wageImpact = 0;
+  let wageSummary = 'Nenhum local de trabalho aberto.';
+  let wageSuggestion: string | undefined;
+  if (lowWageSites.length > 0) {
+    wageImpact = -Math.min(18, Math.round(rawWagePen));
+    wageSummary = `Salário abaixo do justo em: ${lowWageSites.slice(0, 2).join(', ')}.`;
+    wageSuggestion = 'Aumente os salários nos bosques, minas e catalisadores para melhorar o moral.';
+  } else if (workSiteCount > 0) {
+    wageImpact = 5;
+    wageSummary = 'Salários justos nos locais de trabalho mantêm os aventureiros motivados.';
+  }
+
+  // 7) Heróis caídos
+  let fallenImpact = 0;
+  let fallenSummary = 'Nenhum aventureiro aguardando ressurreição.';
+  let fallenSuggestion: string | undefined;
+  if (deadCount > 0) {
+    fallenImpact = -Math.min(20, deadCount * 4);
+    fallenSummary = `${deadCount} aventureiro(s) caído(s) aguardam ressurreição.`;
+    fallenSuggestion = 'Ressuscite os heróis caídos em um Templo para recuperar a confiança no parque.';
+  }
+
+  const factors: RatingFactor[] = [
+    { id: 'prices', label: 'Preços e serviços', impact: priceImpact, summary: priceSummary, suggestion: priceSuggestion },
+    { id: 'weak_enemies', label: 'Inimigos fracos', impact: weakImpact, summary: weakSummary, suggestion: weakSuggestion },
+    { id: 'strong_challenges', label: 'Desafios fortes', impact: strongImpact, summary: strongSummary, suggestion: strongSuggestion },
+    { id: 'food', label: 'Oferta de alimentos', impact: foodImpact, summary: foodSummary, suggestion: foodSuggestion },
+    { id: 'rest', label: 'Locais de descanso', impact: restImpact, summary: restSummary, suggestion: restSuggestion },
+    { id: 'wages', label: 'Salários', impact: wageImpact, summary: wageSummary, suggestion: wageSuggestion },
+    { id: 'fallen', label: 'Heróis caídos', impact: fallenImpact, summary: fallenSummary, suggestion: fallenSuggestion },
+  ];
+
+  // Calcula a impressão individual de cada aventureiro vivo e faz a média!
+  let satisfiedCount = 0;
+  let neutralCount = 0;
+  let dissatisfiedCount = 0;
+  let impressionSum = 0;
+
+  for (const v of alive) {
+    const localWeak = activeMonsters.filter((m) => m.level <= v.level - 2).length;
+    const localStrong = activeMonsters.filter((m) => m.level >= v.level + 3).length;
+    const pricePersonal =
+      priceImpact < 0
+        ? priceImpact * (v.gold < 60 ? 1.25 : 0.9)
+        : priceImpact;
+    const weakPersonal = localWeak > 0 ? Math.max(-18, -localWeak * 2.5) : weakImpact > 0 ? weakImpact : 0;
+    const strongPersonal = localStrong > 0 ? Math.max(-24, -localStrong * 4.5) : 0;
+    const foodPersonal = v.hunger > 55 ? -Math.min(24, (v.hunger - 45) * 0.48) : foodImpact * 0.6;
+    const restPersonal = v.energy < 45 ? -Math.min(20, (50 - v.energy) * 0.45) : restImpact * 0.6;
+    const blessingBonus = Math.min(8, (v.blessings?.length || 0) * 3);
+    const cursePenalty = Math.min(14, (v.curses?.length || 0) * 6);
+
+    // Baseia-se no humor atual + percepção real dos fatores do parque
+    const impression = clamp(
+      v.mood * 0.55 +
+        38 +
+        pricePersonal +
+        weakPersonal +
+        strongPersonal +
+        foodPersonal +
+        restPersonal +
+        wageImpact * 0.65 +
+        fallenImpact * 0.55 +
+        blessingBonus -
+        cursePenalty,
+      0,
+      100
+    );
+    impressionSum += impression;
+    if (impression >= 68) satisfiedCount += 1;
+    else if (impression >= 45) neutralCount += 1;
+    else dissatisfiedCount += 1;
+  }
+
+  const baseFallback = clamp(
+    62 + priceImpact + weakImpact + strongImpact + foodImpact + restImpact + wageImpact + fallenImpact,
+    5,
+    100
+  );
+  const average = alive.length > 0 ? Math.round(impressionSum / alive.length) : Math.round(baseFallback);
+
+  const topDissatisfactionCauses = factors
+    .filter((f) => f.impact < 0)
+    .sort((a, b) => a.impact - b.impact);
+
+  const suggestions = topDissatisfactionCauses
+    .map((f) => f.suggestion)
+    .filter((s): s is string => Boolean(s));
+
+  return {
+    average,
+    totalAlive: alive.length,
+    satisfiedCount,
+    neutralCount,
+    dissatisfiedCount,
+    factors,
+    topDissatisfactionCauses,
+    suggestions,
+  };
 }
 
 export function getDailyUpkeep(state: GameState): number {
@@ -1410,15 +1760,124 @@ export function getDailyUpkeep(state: GameState): number {
   return total;
 }
 
-// Fast BFS pathfinding preferring cobblestone paths
-function findPath(state: GameState, startX: number, startY: number, endX: number, endY: number): Array<{ x: number; y: number }> {
+export function isPathTile(tile: Tile | undefined): boolean {
+  if (!tile) return false;
+  return !!tile.hasPath || !!tile.isBridge;
+}
+
+export function getAdjacentPathTiles(
+  state: GameState,
+  x: number,
+  y: number
+): Array<{ x: number; y: number }> {
+  const dirs = [
+    [0, 1],
+    [1, 0],
+    [-1, 0],
+    [0, -1],
+  ];
+  const out: Array<{ x: number; y: number }> = [];
+  for (const [dx, dy] of dirs) {
+    const nx = x + dx;
+    const ny = y + dy;
+    const t = state.tiles[ny]?.[nx];
+    if (
+      t &&
+      (t.unlocked || (nx === state.gatePos.x && ny === state.gatePos.y)) &&
+      isPathTile(t) &&
+      (t.terrain !== 'water' || t.isBridge)
+    ) {
+      out.push({ x: nx, y: ny });
+    }
+  }
+  return out;
+}
+
+export function hasAdjacentPath(state: GameState, x: number, y: number): boolean {
+  return getAdjacentPathTiles(state, x, y).length > 0;
+}
+
+function findNearestPathTile(
+  state: GameState,
+  startX: number,
+  startY: number
+): { x: number; y: number } | null {
+  const sx = clamp(Math.round(startX), 0, GRID_SIZE - 1);
+  const sy = clamp(Math.round(startY), 0, GRID_SIZE - 1);
+  const startTile = state.tiles[sy]?.[sx];
+  if (
+    startTile &&
+    (startTile.unlocked || (sx === state.gatePos.x && sy === state.gatePos.y)) &&
+    isPathTile(startTile)
+  ) {
+    return { x: sx, y: sy };
+  }
+  const visited = new Uint8Array(GRID_SIZE * GRID_SIZE);
+  const queue: Array<{ x: number; y: number }> = [{ x: sx, y: sy }];
+  visited[sy * GRID_SIZE + sx] = 1;
+  const dirs = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    for (const [dx, dy] of dirs) {
+      const nx = cur.x + dx;
+      const ny = cur.y + dy;
+      if (nx < 0 || ny < 0 || nx >= GRID_SIZE || ny >= GRID_SIZE) continue;
+      const ni = ny * GRID_SIZE + nx;
+      if (visited[ni]) continue;
+      visited[ni] = 1;
+      const tile = state.tiles[ny][nx];
+      if (!tile.unlocked && !(nx === state.gatePos.x && ny === state.gatePos.y)) continue;
+      if (tile.terrain === 'water' && !tile.isBridge) continue;
+      if (isPathTile(tile)) return { x: nx, y: ny };
+      queue.push({ x: nx, y: ny });
+    }
+  }
+  return null;
+}
+
+function returnVisitorToNearestPath(state: GameState, v: Visitor, label = 'Voltando ao caminho'): boolean {
+  if (!v.alive || v.inBoat || v.state === 'IN_BUILDING' || v.state === 'ON_QUEST') return false;
+  const cx = clamp(Math.round(v.x), 0, GRID_SIZE - 1);
+  const cy = clamp(Math.round(v.y), 0, GRID_SIZE - 1);
+  const curTile = state.tiles[cy]?.[cx];
+  if (isPathTile(curTile)) return false;
+  const nearest = findNearestPathTile(state, v.x, v.y);
+  if (!nearest) return false;
+  const escapePath = findPath(state, v.x, v.y, nearest.x, nearest.y, true);
+  if (escapePath.length > 0) {
+    v.path = escapePath;
+    v.targetX = nearest.x;
+    v.targetY = nearest.y;
+    v.targetBuildingId = null;
+    v.state = 'WANDERING';
+    v.activityLabel = label;
+    return true;
+  }
+  return false;
+}
+
+// Fast Dijkstra pathfinding.
+// When allowOffPath is false (default), adventurers ONLY walk on paths/bridges.
+// Off-path walking is ONLY allowed when hunting animals, fighting monsters, or returning to a path.
+function findPath(
+  state: GameState,
+  startX: number,
+  startY: number,
+  endX: number,
+  endY: number,
+  allowOffPath = false
+): Array<{ x: number; y: number }> {
   const sx = clamp(Math.round(startX), 0, GRID_SIZE - 1);
   const sy = clamp(Math.round(startY), 0, GRID_SIZE - 1);
   const ex = clamp(Math.round(endX), 0, GRID_SIZE - 1);
   const ey = clamp(Math.round(endY), 0, GRID_SIZE - 1);
   if (sx === ex && sy === ey) return [];
 
-  // Use Dijkstra-lite with tiny queue (grid is 24x24 = 576 tiles, super fast!)
   const dist = new Float32Array(GRID_SIZE * GRID_SIZE);
   dist.fill(Infinity);
   const prev = new Int16Array(GRID_SIZE * GRID_SIZE);
@@ -1456,11 +1915,32 @@ function findPath(state: GameState, startX: number, startY: number, endX: number
       const tile = state.tiles[ny][nx];
       if (!tile.unlocked && !(nx === state.gatePos.x && ny === state.gatePos.y)) continue;
       if (tile.terrain === 'water' && !tile.isBridge) continue;
-      // Avoid walking straight through buildings unless it's the destination
-      let stepCost = tile.hasPath || tile.isBridge ? 1.0 : 3.2;
+
+      const onPath = isPathTile(tile);
+      const isGate = nx === state.gatePos.x && ny === state.gatePos.y;
+      if (!allowOffPath && !onPath && !isGate) {
+        // Strictly restrict normal walking to paths and bridges!
+        continue;
+      }
+
+      let stepCost = onPath || isGate ? 1.0 : 3.2;
       if (tile.buildingId && !(nx === ex && ny === ey)) {
         const b = state.buildings.find((bb) => bb.id === tile.buildingId);
         const def = b ? BUILDINGS[b.defId] : null;
+        // Árvores, pedras e buracos têm colisão sólida!
+        const isSolidBlocker =
+          !def ||
+          def.blocksMovement ||
+          def.isObstacle ||
+          b?.defId === 'carvalho' ||
+          b?.defId === 'cipreste' ||
+          b?.defId === 'palmeira' ||
+          b?.defId === 'cacto' ||
+          b?.defId === 'pedra_grande' ||
+          b?.defId === 'buraco';
+        if (isSolidBlocker && !onPath && !isGate) {
+          continue;
+        }
         if (def && !def.isSpecial && def.category !== 'camp' && def.id !== 'poco' && def.id !== 'lanterna') {
           stepCost = 14.0;
         }
@@ -1488,6 +1968,8 @@ function findPath(state: GameState, startX: number, startY: number, endX: number
 }
 
 function getAdjacentWalkable(state: GameState, x: number, y: number): { x: number; y: number } {
+  const pathTiles = getAdjacentPathTiles(state, x, y);
+  if (pathTiles.length > 0) return pathTiles[0];
   const dirs = [
     [0, 1],
     [1, 0],
@@ -1498,15 +1980,27 @@ function getAdjacentWalkable(state: GameState, x: number, y: number): { x: numbe
     const nx = x + dx;
     const ny = y + dy;
     const t = state.tiles[ny]?.[nx];
-    if (t && t.unlocked && t.hasPath && (t.terrain !== 'water' || t.isBridge)) return { x: nx, y: ny };
-  }
-  for (const [dx, dy] of dirs) {
-    const nx = x + dx;
-    const ny = y + dy;
-    const t = state.tiles[ny]?.[nx];
     if (t && t.unlocked && !t.buildingId && (t.terrain !== 'water' || t.isBridge)) return { x: nx, y: ny };
   }
   return { x, y };
+}
+
+function isBlockingObstacleAt(state: GameState, tx: number, ty: number): boolean {
+  const t = state.tiles[ty]?.[tx];
+  if (!t?.buildingId) return false;
+  const b = state.buildings.find((bb) => bb.id === t.buildingId);
+  if (!b) return false;
+  const def = BUILDINGS[b.defId];
+  return !!(
+    def?.blocksMovement ||
+    def?.isObstacle ||
+    b.defId === 'carvalho' ||
+    b.defId === 'cipreste' ||
+    b.defId === 'palmeira' ||
+    b.defId === 'cacto' ||
+    b.defId === 'pedra_grande' ||
+    b.defId === 'buraco'
+  );
 }
 
 function isWalkableLand(state: GameState, x: number, y: number): boolean {
@@ -1515,7 +2009,9 @@ function isWalkableLand(state: GameState, x: number, y: number): boolean {
   const t = state.tiles[ty]?.[tx];
   if (!t) return false;
   if (!t.unlocked && !(tx === state.gatePos.x && ty === state.gatePos.y)) return false;
-  return t.terrain !== 'water' || !!t.isBridge;
+  if (t.terrain === 'water' && !t.isBridge) return false;
+  if (isBlockingObstacleAt(state, tx, ty)) return false;
+  return true;
 }
 
 function getStandOffTile(state: GameState, mon: MonsterUnit, seedIndex: number): { x: number; y: number } {
@@ -1829,6 +2325,7 @@ function createMonsterUnit(
     respawnTimer: 0,
     isAquatic: def.isAquatic,
     isCalamity: !!def.isCalamity,
+    canFly: !!def.canFly,
     footprint: def.footprint || 1,
     isEvent,
     patrolPhase: Math.random() * Math.PI * 2,
@@ -2008,6 +2505,7 @@ export function placeMonster(
   const def = MONSTER_DEFS[kind];
   const cost = getMonsterSpawnCost(kind, config);
   deductResources(state.resources, cost);
+  if (cost.gold > 0) recordGoldTx(state, -cost.gold, 'monster', `Monstro: ${def.name}`);
   const mon = createMonsterUnit(kind, x, y, false, config);
   mon.investedGold = cost.gold;
   state.monsters.push(mon);
@@ -2032,6 +2530,184 @@ export function renameMonster(state: GameState, monsterId: string, name: string)
   return true;
 }
 
+export function getLightningEssenceCost(level: number): number {
+  return 2 + Math.max(0, Math.floor((level - 1) * 0.6));
+}
+
+export function getLightningUpgradeCost(level: number): Resources {
+  const lv = Math.max(1, level);
+  return {
+    gold: 160 + lv * 140,
+    materials: 4 + lv * 2,
+    essence: 3 + lv * 2,
+  };
+}
+
+export function upgradeLightning(state: GameState): { ok: boolean; message: string } {
+  const cur = state.lightningLevel || 1;
+  const cost = getLightningUpgradeCost(cur);
+  if (!canAfford(state.resources, cost)) {
+    sound.error();
+    return { ok: false, message: 'Recursos insuficientes para evoluir o Raio Arcano.' };
+  }
+  deductResources(state.resources, cost);
+  if (cost.gold > 0) recordGoldTx(state, -cost.gold, 'upgrade', `Raio Arcano Nv.${cur + 1}`);
+  state.lightningLevel = cur + 1;
+  sound.unlockDungeon();
+  addLog(state, 'build', `Raio Arcano evoluído para ${state.lightningLevel}d6 de dano!`);
+  return { ok: true, message: `Raio Arcano agora causa ${state.lightningLevel}d6 de dano!` };
+}
+
+export function getMonsterLightningDC(m: MonsterUnit): number {
+  return Math.max(7, Math.min(18, 7 + Math.floor(m.level * 1.1) + (m.isCalamity ? 2 : 0)));
+}
+
+export function castLightningOnMonster(state: GameState, monsterId: string): LightningRollResult {
+  const idx = state.monsters.findIndex((x) => x.id === monsterId);
+  if (idx === -1) {
+    return {
+      ok: false,
+      hit: false,
+      crit: false,
+      roll: 0,
+      dc: 0,
+      damage: 0,
+      diceRolls: [],
+      monsterName: '',
+      killed: false,
+      remainingHp: 0,
+      essenceCost: 0,
+      message: 'Monstro não encontrado.',
+    };
+  }
+  const m = state.monsters[idx];
+  const level = Math.max(1, state.lightningLevel || 1);
+  const essenceCost = getLightningEssenceCost(level);
+  if (state.resources.essence < essenceCost) {
+    sound.error();
+    return {
+      ok: false,
+      hit: false,
+      crit: false,
+      roll: 0,
+      dc: getMonsterLightningDC(m),
+      damage: 0,
+      diceRolls: [],
+      monsterName: m.name,
+      killed: false,
+      remainingHp: m.hp,
+      essenceCost,
+      message: `Essência insuficiente! Requer ${essenceCost} de essência.`,
+    };
+  }
+
+  state.resources.essence -= essenceCost;
+  const dc = getMonsterLightningDC(m);
+  const roll = Math.floor(Math.random() * 20) + 1;
+  const crit = roll === 20;
+  const hit = crit || (roll !== 1 && roll >= dc);
+
+  if (!state.lightningEffects) state.lightningEffects = [];
+  state.lightningEffects.push({
+    x: m.x,
+    y: m.y,
+    life: 0,
+    maxLife: 0.75,
+    crit,
+    missed: !hit,
+  });
+
+  if (!hit) {
+    addFloat(state, m.x, m.y, `ERROU! (d20: ${roll})`, '#cbd5e1', 50);
+    addLog(state, 'info', `Raio Arcano errou ${m.name} (d20: ${roll} vs CD ${dc}).`);
+    sound.error();
+    return {
+      ok: true,
+      hit: false,
+      crit: false,
+      roll,
+      dc,
+      damage: 0,
+      diceRolls: [],
+      monsterName: m.name,
+      killed: false,
+      remainingHp: m.hp,
+      essenceCost,
+      message: `Errou! Rolou ${roll} (CD ${dc}).`,
+    };
+  }
+
+  const diceRolls: number[] = [];
+  let sum = 0;
+  for (let i = 0; i < level; i++) {
+    const r = Math.floor(Math.random() * 6) + 1;
+    diceRolls.push(r);
+    sum += r;
+  }
+  // Escala para ser impactante mesmo em monstros grandes (cada dado vale 1d6 x 12 de HP)
+  const damage = Math.round(sum * 12 * (crit ? 2 : 1));
+  m.hp = Math.max(0, m.hp - damage);
+  spawnParticles(state, m.x, m.y, 'sparkle', crit ? 18 : 12, crit ? '#fde047' : '#7dd3fc');
+  addFloat(
+    state,
+    m.x,
+    m.y,
+    crit ? `CRÍTICO! -${damage} HP` : `⚡ -${damage} HP`,
+    crit ? '#fde047' : '#7dd3fc',
+    54
+  );
+  sound.unlockDungeon();
+
+  let killed = false;
+  if (m.hp <= 0) {
+    killed = true;
+    const def = MONSTER_DEFS[m.kind];
+    const bounty = Math.round((def.goldDrop + (m.investedGold || 0) * 0.5) * 0.6);
+    state.resources.gold += bounty;
+    recordGoldTx(state, bounty, 'bounty', `Espólio do Raio: ${m.name}`);
+    state.totalMonstersKilled = (state.totalMonstersKilled || 0) + 1;
+    state.lightningKills = (state.lightningKills || 0) + 1;
+    if (m.isCalamity) unlockBadge(state, 'calamity_1');
+    for (const v of state.visitors) {
+      if (v.huntingMonsterId === monsterId) v.huntingMonsterId = null;
+    }
+    state.monsters.splice(idx, 1);
+    if (m.isEvent && !state.monsters.some((x) => x.isEvent)) {
+      state.activeEventLabel = null;
+    }
+    addLog(
+      state,
+      'victory',
+      `⚡ Raio Arcano (${level}d6 = ${sum}${crit ? '×2' : ''}) fulminou ${m.name}! +${formatGold(bounty)} ouro.`
+    );
+    checkBadges(state);
+    recalculateParkPrestige(state);
+  } else {
+    addLog(
+      state,
+      'info',
+      `⚡ Raio Arcano acertou ${m.name} por ${damage} de dano (d20: ${roll} vs CD ${dc}). Restam ${m.hp} HP.`
+    );
+  }
+
+  return {
+    ok: true,
+    hit: true,
+    crit,
+    roll,
+    dc,
+    damage,
+    diceRolls,
+    monsterName: m.name,
+    killed,
+    remainingHp: killed ? 0 : m.hp,
+    essenceCost,
+    message: killed
+      ? `${m.name} foi fulminado pelo Raio Arcano!`
+      : `${m.name} sofreu ${damage} de dano (${m.hp}/${m.maxHp} HP).`,
+  };
+}
+
 export function removeMonster(state: GameState, monsterId: string): boolean {
   const idx = state.monsters.findIndex((x) => x.id === monsterId);
   if (idx === -1) return false;
@@ -2039,7 +2715,9 @@ export function removeMonster(state: GameState, monsterId: string): boolean {
   if (!m.isEvent) {
     const def = MONSTER_DEFS[m.kind];
     const baseInvested = m.investedGold !== undefined ? m.investedGold : def.cost.gold;
-    state.resources.gold += Math.round(baseInvested * 0.4);
+    const refund = Math.round(baseInvested * 0.4);
+    state.resources.gold += refund;
+    if (refund > 0) recordGoldTx(state, refund, 'refund', `Remoção: ${m.name}`);
   }
   for (const v of state.visitors) {
     if (v.huntingMonsterId === monsterId) v.huntingMonsterId = null;
@@ -2062,6 +2740,7 @@ export function upgradeMonsterLevel(state: GameState, monsterId: string): { ok: 
   }
   const def = MONSTER_DEFS[m.kind];
   deductResources(state.resources, cost);
+  if (cost.gold > 0) recordGoldTx(state, -cost.gold, 'upgrade', `Nível do monstro: ${m.name}`);
   m.investedGold = (m.investedGold || 0) + cost.gold;
   m.level += 1;
   m.maxHp += Math.max(32, Math.round(def.baseHp * 0.3));
@@ -2083,6 +2762,7 @@ export function upgradeMonsterPack(state: GameState, monsterId: string): { ok: b
   }
   const def = MONSTER_DEFS[m.kind];
   deductResources(state.resources, cost);
+  if (cost.gold > 0) recordGoldTx(state, -cost.gold, 'upgrade', `Bando: ${m.name}`);
   m.investedGold = (m.investedGold || 0) + cost.gold;
   m.packSize += 1;
   m.maxHp += Math.max(40, Math.round(def.baseHp * 0.25));
@@ -2108,6 +2788,7 @@ export function upgradeMonsterGear(
       return { ok: false, message: 'Recursos insuficientes.' };
     }
     deductResources(state.resources, costs.weapon);
+    if (costs.weapon.gold > 0) recordGoldTx(state, -costs.weapon.gold, 'upgrade', `Arma: ${m.name}`);
     m.investedGold = (m.investedGold || 0) + costs.weapon.gold;
     m.weaponLevel += 1;
     spawnParticles(state, m.x, m.y, 'sparkle', 6, '#e68c4c');
@@ -2120,6 +2801,7 @@ export function upgradeMonsterGear(
       return { ok: false, message: 'Recursos insuficientes.' };
     }
     deductResources(state.resources, costs.armor);
+    if (costs.armor.gold > 0) recordGoldTx(state, -costs.armor.gold, 'upgrade', `Armadura: ${m.name}`);
     m.investedGold = (m.investedGold || 0) + costs.armor.gold;
     m.armorLevel += 1;
     m.maxHp += Math.max(35, Math.round(def.baseHp * 0.28));
@@ -2219,12 +2901,23 @@ export function triggerMonsterEvent(state: GameState): boolean {
     : candidates;
   const spawnPool = validCandidates.length > 0 ? validCandidates : candidates;
 
-  const diffCfg = DIFFICULTIES[state.difficulty];
   const isHardcore = state.difficulty === 'hardcore';
+  const aliveHeroes = state.visitors.filter((v) => v.alive);
+  const avgHeroLevel =
+    aliveHeroes.length > 0
+      ? aliveHeroes.reduce((sum, v) => sum + v.level, 0) / aliveHeroes.length
+      : 1;
+  // Limita invasores conforme prestígio e nível médio dos bandos (sem picos injustos no começo!)
+  const maxByProgress = Math.max(
+    1,
+    Math.floor((avgHeroLevel - 1) * 0.5 + state.parkPrestige / 160)
+  );
   const count =
     chosenDef.isCalamity || chosenKind === 'dragao' || chosenKind === 'golem' || chosenKind === 'verme_deserto'
       ? 1
-      : isHardcore || state.parkPrestige > 190
+      : isHardcore && state.day >= 3
+      ? 2
+      : state.parkPrestige > 240 && avgHeroLevel >= 5
       ? 2
       : 1;
   const spawned: MonsterUnit[] = [];
@@ -2232,17 +2925,26 @@ export function triggerMonsterEvent(state: GameState): boolean {
   for (let i = 0; i < count; i++) {
     const spot = pick(spawnPool);
     const mon = createMonsterUnit(chosenKind, spot.x, spot.y, true);
-    const prestigeBonus = Math.floor(state.parkPrestige / 80);
-    mon.level = mon.level + prestigeBonus + (isHardcore ? 1 : 0);
+    const cappedLevel = Math.max(
+      1,
+      Math.min(
+        Math.max(1, Math.round(avgHeroLevel + (isHardcore ? 2 : 0))),
+        chosenDef.baseLevel + Math.floor(state.parkPrestige / 140)
+      )
+    );
+    mon.level = cappedLevel;
     mon.packSize =
       chosenDef.isCalamity || chosenKind === 'dragao' || chosenKind === 'golem' || chosenKind === 'verme_deserto'
         ? 1
-        : state.parkPrestige > 210 || isHardcore
-        ? 3
-        : 2;
-    mon.weaponLevel = chosenDef.isCalamity ? 3 : state.parkPrestige > 200 || isHardcore ? 3 : 2;
-    mon.armorLevel = chosenDef.isCalamity ? 3 : state.parkPrestige > 160 || isHardcore ? 3 : 2;
-    mon.maxHp = Math.round(mon.maxHp * (chosenDef.isCalamity ? 1.25 : 1.35 + prestigeBonus * 0.2) * (isHardcore ? 1.2 : 1));
+        : Math.min(isHardcore ? 3 : 2, maxByProgress);
+    mon.weaponLevel = chosenDef.isCalamity ? 2 : Math.min(3, Math.max(1, Math.floor(avgHeroLevel / 4) + 1));
+    mon.armorLevel = chosenDef.isCalamity ? 2 : Math.min(3, Math.max(1, Math.floor(avgHeroLevel / 4) + 1));
+    mon.maxHp = Math.round(
+      chosenDef.baseHp *
+        (0.75 + cappedLevel * 0.16) *
+        (1 + (mon.armorLevel - 1) * 0.18) *
+        (isHardcore ? 1.15 : state.difficulty === 'bebezinho' ? 0.55 : 0.85)
+    );
     mon.hp = mon.maxHp;
     state.monsters.push(mon);
     spawned.push(mon);
@@ -2261,7 +2963,7 @@ export function triggerMonsterEvent(state: GameState): boolean {
     ? `CALAMIDADE: ${chosenDef.name}!`
     : `Ataque de ${chosenDef.name}!`;
   state.activeEventLabel = label;
-  state.nextEventTimer = Math.max(18, Math.round(randRange(95, 135) * diffCfg.eventIntervalMult));
+  state.nextEventTimer = Math.max(18, Math.round(randRange(95, 135) * DIFFICULTIES[state.difficulty].eventIntervalMult));
   addLog(
     state,
     'warning',
@@ -2295,7 +2997,7 @@ function rallyAdventurersToMonster(state: GameState, mon: MonsterUnit, maxCount:
     if (rallied >= maxCount) break;
     const d = Math.hypot(v.x - mon.x, v.y - mon.y);
     const standOff = getStandOffTile(state, mon, rallied + Math.abs(v.name.charCodeAt(0)));
-    const path = findPath(state, v.x, v.y, standOff.x, standOff.y);
+    const path = findPath(state, v.x, v.y, standOff.x, standOff.y, true);
     if (path.length === 0 && d > 1.9) continue;
     v.huntingMonsterId = mon.id;
     v.targetBuildingId = null;
@@ -2429,9 +3131,10 @@ function resolveMonsterSkirmish(state: GameState, m: MonsterUnit, fighters: Visi
   const heroPower =
     aliveFighters.reduce((s, r) => s + getVisitorPower(r), 0) *
     (aliveFighters.length >= 2 ? 1 + Math.min(0.4, (aliveFighters.length - 1) * 0.14) : 1);
-  const monPower = getMonsterPower(m) * (1.28 + diff.lethalityMult * 0.34);
+  const hpRatio = Math.max(0.25, m.hp / Math.max(1, m.maxHp));
+  const monPower = getMonsterPower(m) * (0.45 + 0.55 * hpRatio) * (1.1 + diff.lethalityMult * 0.28);
   const groupBonus = aliveFighters.length >= 2 ? Math.min(4, aliveFighters.length - 1) : 0;
-  const dc = Math.max(8, Math.min(24, Math.round(11 + (monPower / Math.max(16, heroPower) - 0.85) * 6)));
+  const dc = Math.max(7, Math.min(23, Math.round(10 + (monPower / Math.max(16, heroPower) - 0.85) * 6)));
   let rollWins = 0;
   for (const r of aliveFighters) {
     const primaryAttr: AttributeKey =
@@ -2451,6 +3154,9 @@ function resolveMonsterSkirmish(state: GameState, m: MonsterUnit, fighters: Visi
 
   if (won) {
     m.defeats += 1;
+    state.totalMonstersKilled = (state.totalMonstersKilled || 0) + 1;
+    if (m.isCalamity) unlockBadge(state, 'calamity_1');
+    checkBadges(state);
     const essence = def.essenceDrop * Math.max(1, Math.min(3, Math.ceil(m.packSize / 1.5)));
     state.resources.essence += essence;
     addFloat(state, m.x, m.y, `+${essence} Ess.`, '#9bf07f', 44);
@@ -2500,15 +3206,19 @@ function resolveMonsterSkirmish(state: GameState, m: MonsterUnit, fighters: Visi
         state.day
       );
       levelUpIfReady(state, r);
+      returnVisitorToNearestPath(state, r, 'Voltando ao caminho');
     }
 
     if (investedBounty > 0 && survivors.length > 0) {
       addFloat(state, m.x, m.y - 0.35, `+${investedBounty}o p/ ${survivors.length} vivo(s)`, '#ffd966', 56);
     }
 
-    // Clear target references for any hero still heading to this monster
+    // Clear target references for any hero still heading to this monster and send them back to the road
     for (const v of state.visitors) {
-      if (v.huntingMonsterId === m.id) v.huntingMonsterId = null;
+      if (v.huntingMonsterId === m.id) {
+        v.huntingMonsterId = null;
+        if (v.alive) returnVisitorToNearestPath(state, v, 'Voltando ao caminho');
+      }
     }
 
     // Permanently remove monster & always record the event in the park chronicle
@@ -2552,6 +3262,7 @@ function resolveMonsterSkirmish(state: GameState, m: MonsterUnit, fighters: Visi
         r.mood = clamp(r.mood - 18, 5, 100);
         r.activityLabel = `Recuando de ${m.name}`;
         addThought(r, `Tive que recuar diante de ${m.name}!`, state.day);
+        returnVisitorToNearestPath(state, r, 'Recuando ao caminho');
       }
     }
   }
@@ -2563,6 +3274,8 @@ function getOpenBuildings(state: GameState, predicate: (def: BuildingDef, b: Bui
     if (!def || !b.isOpen || def.isSpecial) return false;
     const t = state.tiles[b.y]?.[b.x];
     if (!t?.unlocked) return false;
+    // Must touch at least one cobblestone path or bridge cell on any orthogonal side!
+    if (!hasAdjacentPath(state, b.x, b.y)) return false;
     return predicate(def, b);
   });
 }
@@ -2589,19 +3302,51 @@ function chooseDungeonForVisitor(state: GameState, v: Visitor): BuildingInstance
 }
 
 function sendVisitorToBuilding(state: GameState, v: Visitor, b: BuildingInstance, label: string, waitForParty = false) {
-  const adj = getAdjacentWalkable(state, b.x, b.y);
-  const path = findPath(state, v.x, v.y, adj.x, adj.y);
-  if (path.length === 0 && Math.hypot(v.x - adj.x, v.y - adj.y) > 1.8) {
+  const pathTiles = getAdjacentPathTiles(state, b.x, b.y);
+  if (pathTiles.length === 0) {
     v.targetBuildingId = null;
     v.state = 'WANDERING';
-    v.activityLabel = 'Sem ponte até lá';
+    v.activityLabel = 'Construção sem caminho';
     v.activityTimer = 1.5;
     return;
   }
+
+  // If currently standing on grass/off-path, return to nearest path tile first!
+  const curTile = state.tiles[clamp(Math.round(v.y), 0, GRID_SIZE - 1)]?.[clamp(Math.round(v.x), 0, GRID_SIZE - 1)];
+  if (!isPathTile(curTile)) {
+    returnVisitorToNearestPath(state, v, 'Voltando ao caminho');
+    v.activityTimer = 0.6;
+    return;
+  }
+
+  // Pick the shortest path along cobblestone/bridges to ANY adjacent path cell of this building!
+  let bestAdj = pathTiles[0];
+  let bestPath: Array<{ x: number; y: number }> | null = null;
+  for (const adj of pathTiles) {
+    if (Math.round(v.x) === adj.x && Math.round(v.y) === adj.y) {
+      bestAdj = adj;
+      bestPath = [];
+      break;
+    }
+    const candidate = findPath(state, v.x, v.y, adj.x, adj.y, false);
+    if (candidate.length > 0 && (!bestPath || candidate.length < bestPath.length)) {
+      bestAdj = adj;
+      bestPath = candidate;
+    }
+  }
+
+  if (bestPath === null) {
+    v.targetBuildingId = null;
+    v.state = 'WANDERING';
+    v.activityLabel = 'Sem caminho conectado';
+    v.activityTimer = 1.5;
+    return;
+  }
+
   v.targetBuildingId = b.id;
-  v.targetX = adj.x;
-  v.targetY = adj.y;
-  v.path = path;
+  v.targetX = bestAdj.x;
+  v.targetY = bestAdj.y;
+  v.path = bestPath;
   v.state = waitForParty ? 'WAITING_PARTY' : 'WALKING_TO_BUILDING';
   v.activityLabel = label;
   v.waitTimer = 0;
@@ -2665,7 +3410,7 @@ function chooseNextAction(state: GameState, v: Visitor) {
       for (const mon of activeLandMonsters) {
         const d = Math.hypot(mon.x - v.x, mon.y - v.y);
         const standOff = getStandOffTile(state, mon, Math.abs(v.name.charCodeAt(0) + v.level));
-        const path = findPath(state, v.x, v.y, standOff.x, standOff.y);
+        const path = findPath(state, v.x, v.y, standOff.x, standOff.y, true);
         if (path.length > 0 || d <= 1.95) {
           v.huntingMonsterId = mon.id;
           v.targetBuildingId = null;
@@ -2732,7 +3477,6 @@ function chooseNextAction(state: GameState, v: Visitor) {
         const fish = (state.animals || []).find((a) => a.isAquatic && a.hiddenTimer <= 0);
         if (fish) {
           state.huntStats.attempts += 1;
-          const weatherBonus = WEATHERS[state.weather || 'sol'].fishBonus;
           const factionFishBonus = v.faction === 'mata' ? 2 : 0;
           const roll = recordDiceRoll(
             state,
@@ -2740,7 +3484,7 @@ function chooseNextAction(state: GameState, v: Visitor) {
             `Pescar ${fish.name}`,
             'sabedoria',
             10 + fish.tier * 2,
-            (getVisitorAttrMod(v, 'destreza') > 0 ? 1 : 0) + weatherBonus + factionFishBonus
+            (getVisitorAttrMod(v, 'destreza') > 0 ? 1 : 0) + factionFishBonus
           );
           if (roll.success) {
             state.huntStats.successes += 1;
@@ -2766,7 +3510,7 @@ function chooseNextAction(state: GameState, v: Visitor) {
         .sort((a, b) => Math.hypot(a.x - v.x, a.y - v.y) - Math.hypot(b.x - v.x, b.y - v.y))[0];
       state.huntStats.attempts += 1;
       if (prey) {
-        const path = findPath(state, v.x, v.y, Math.round(prey.x), Math.round(prey.y));
+        const path = findPath(state, v.x, v.y, Math.round(prey.x), Math.round(prey.y), true);
         if (path.length > 0 || Math.hypot(prey.x - v.x, prey.y - v.y) < 1.8) {
           v.huntingAnimalId = prey.id;
           v.path = path;
@@ -3002,22 +3746,37 @@ function chooseNextAction(state: GameState, v: Visitor) {
     }
   }
 
-  // 7. Wander around a scenic cobblestone tile
+  // 7. Wander around a scenic cobblestone path or bridge tile
   const wanderTiles: Tile[] = [];
   for (let y = 0; y < GRID_SIZE; y++) {
     for (let x = 0; x < GRID_SIZE; x++) {
       const t = state.tiles[y][x];
-      if (t.unlocked && t.hasPath && t.terrain !== 'water') wanderTiles.push(t);
+      if (t.unlocked && isPathTile(t) && (t.terrain !== 'water' || t.isBridge)) wanderTiles.push(t);
     }
   }
   if (wanderTiles.length > 0) {
-    const dest = pick(wanderTiles);
-    v.targetX = dest.x;
-    v.targetY = dest.y;
-    v.path = findPath(state, v.x, v.y, dest.x, dest.y);
-    v.state = 'WANDERING';
-    v.activityLabel = 'Passeando pelo parque';
-    v.activityTimer = randRange(3, 6);
+    let chosenPath: Array<{ x: number; y: number }> = [];
+    let chosenDest = wanderTiles[0];
+    for (let tries = 0; tries < 6; tries++) {
+      const dest = pick(wanderTiles);
+      const p = findPath(state, v.x, v.y, dest.x, dest.y, false);
+      if (p.length > 0) {
+        chosenPath = p;
+        chosenDest = dest;
+        break;
+      }
+    }
+    if (chosenPath.length > 0) {
+      v.targetX = chosenDest.x;
+      v.targetY = chosenDest.y;
+      v.path = chosenPath;
+      v.state = 'WANDERING';
+      v.activityLabel = 'Passeando pelo parque';
+      v.activityTimer = randRange(3, 6);
+    } else {
+      returnVisitorToNearestPath(state, v, 'Voltando ao caminho');
+      v.activityTimer = 1.5;
+    }
   }
 }
 
@@ -3047,6 +3806,7 @@ function chargeVisitor(state: GameState, v: Visitor, b: BuildingInstance, amount
   b.totalRevenue += pay;
   state.resources.gold += pay;
   state.totalRevenue += pay;
+  recordGoldTx(state, pay, 'fee', `${getBuildingDisplayName(b)} · ${v.name}`);
   addFloat(state, b.x, b.y, `+${pay} Ouro`, '#f4c95d', 42);
   if (Math.random() < 0.45) sound.coin();
   return true;
@@ -3435,6 +4195,7 @@ function resolveDuel(state: GameState, a: Visitor, b: Visitor) {
     if (collected > 0) {
       state.resources.gold += collected;
       state.totalRevenue += collected;
+      recordGoldTx(state, collected, 'duel', `Taxa de duelo (${a.name} vs ${b.name})`);
       state.huntStats.duelTaxCollected = (state.huntStats.duelTaxCollected || 0) + collected;
     }
   }
@@ -3580,7 +4341,6 @@ function resolveAnimalHunt(state: GameState, hunter: Visitor, animal: WildAnimal
   const isGroup = helpers.length > 0;
   const classBonus = hunter.advClass === 'Caçador' ? 3 : hunter.advClass === 'Atirador' ? 2 : 0;
   const factionHuntBonus = hunter.faction === 'mata' ? 2 : 0;
-  const seasonHuntBonus = SEASONS[state.season || getSeasonForDay(state.day)].huntBonus;
   const groupBonus = Math.min(6, helpers.length * 2);
   const dc = (animal.kind === 'coelho' ? 11 : 13) + (animal.tier - 1) * 2;
   const roll = recordDiceRoll(
@@ -3589,7 +4349,7 @@ function resolveAnimalHunt(state: GameState, hunter: Visitor, animal: WildAnimal
     `Caçar ${animal.name}`,
     'destreza',
     dc,
-    classBonus + groupBonus + factionHuntBonus + seasonHuntBonus,
+    classBonus + groupBonus + factionHuntBonus,
     isGroup
   );
 
@@ -3634,6 +4394,7 @@ function resolveAnimalHunt(state: GameState, hunter: Visitor, animal: WildAnimal
     addThought(hunter, `${animal.name} foi ágil demais e se escondeu (d20:${roll.die} < ${dc}).`, state.day);
   }
   hunter.activityTimer = 1.0;
+  returnVisitorToNearestPath(state, hunter, 'Voltando ao caminho');
 }
 
 function finishBuildingVisit(state: GameState, v: Visitor, b: BuildingInstance) {
@@ -3652,6 +4413,7 @@ function finishBuildingVisit(state: GameState, v: Visitor, b: BuildingInstance) 
       state.resources.gold -= wage;
       grantVisitorGold(state, v, wage, def.shortName);
       b.totalWagesPaid = (b.totalWagesPaid || 0) + wage;
+      if (wage > 0) recordGoldTx(state, -wage, 'wage', `Salário: ${getBuildingDisplayName(b)} (${v.name})`);
 
       const gainedParts: string[] = [];
       if (eff.workGoldYield > 0) {
@@ -3659,6 +4421,7 @@ function finishBuildingVisit(state: GameState, v: Visitor, b: BuildingInstance) 
         b.totalProducedGold = (b.totalProducedGold || 0) + eff.workGoldYield;
         b.totalRevenue += eff.workGoldYield;
         state.totalRevenue += eff.workGoldYield;
+        recordGoldTx(state, eff.workGoldYield, 'mine_work', `Extração: ${getBuildingDisplayName(b)} (${v.name})`);
         gainedParts.push(`+${eff.workGoldYield}o`);
       }
       if (eff.workMaterialsYield > 0) {
@@ -3780,6 +4543,7 @@ function finishBuildingVisit(state: GameState, v: Visitor, b: BuildingInstance) 
       b.totalRevenue += 22;
       state.resources.gold += 22;
       state.totalRevenue += 22;
+      recordGoldTx(state, 22, 'fee', `Vara de Pesca (${v.name})`);
       addFloat(state, b.x, b.y, '+Vara de Pesca', '#7fd8ff', 48);
       addThought(v, 'Comprei uma vara de pesca no Cais!', state.day);
     }
@@ -3902,16 +4666,34 @@ function finishBuildingVisit(state: GameState, v: Visitor, b: BuildingInstance) 
   v.activityLabel = 'Decidindo próximo passo';
 }
 
+function chargeGateEntryFee(state: GameState, count: number) {
+  const gate = state.buildings.find((b) => b.defId === 'portao_real');
+  if (!gate || count <= 0) return;
+  const fee = Math.max(0, Math.round(gate.fee || 0));
+  if (fee <= 0) return;
+  const total = fee * count;
+  state.resources.gold += total;
+  gate.totalRevenue += total;
+  gate.totalVisits += count;
+  state.totalRevenue += total;
+  recordGoldTx(state, total, 'gate', `Taxa de Entrada (${count} herói${count > 1 ? 's' : ''})`);
+  addFloat(state, state.gatePos.x, state.gatePos.y, `+${formatGold(total)}`, '#f5d276', 44);
+}
+
 function spawnIncomingVisitors(state: GameState) {
   const alive = state.visitors.filter((v) => v.alive).length;
-  const maxPop = clamp(12 + Math.floor(state.parkPrestige / 16) + state.buildings.filter((b) => BUILDINGS[b.defId]?.category === 'camp').length * 2, 12, 46);
+  const maxPop = clamp(
+    9 + Math.floor(state.parkPrestige / 22) + state.buildings.filter((b) => BUILDINGS[b.defId]?.category === 'camp').length * 2,
+    9,
+    38
+  );
   if (alive >= maxPop) return;
 
   const canSpawnLegend = state.parkPrestige >= 110 || state.unlockedDungeons.includes('masmorra_orcs');
   const roll = Math.random();
+  let entered = 0;
 
   if (canSpawnLegend && roll < 0.24) {
-    // Living Legend (possibly with a legendary party!)
     if (Math.random() < 0.55) {
       const party = createParty(state, true);
       const count = 2 + (Math.random() < 0.45 ? 1 : 0);
@@ -3919,32 +4701,40 @@ function spawnIncomingVisitors(state: GameState) {
         const v = createVisitor(state, 'Lenda Viva', party.id);
         party.memberIds.push(v.id);
         state.visitors.push(v);
+        entered += 1;
       }
       addLog(state, 'legend', `O bando lendário "${party.name}" chegou ao parque!`, party.id, 'party');
     } else {
       const v = createVisitor(state, 'Lenda Viva', null);
       state.visitors.push(v);
+      entered += 1;
       addLog(state, 'legend', `A Lenda Viva ${v.name} (${v.advClass} Nv.${v.level}) chegou em busca de desafios!`, v.id, 'visitor');
     }
-  } else if (roll < 0.62) {
-    // Regular party of 2-3 adventurers
+  } else if (roll < 0.58) {
     const party = createParty(state, false);
-    const count = 2 + (Math.random() < 0.4 ? 1 : 0);
+    const count = 2;
     for (let i = 0; i < count; i++) {
       const v = createVisitor(state, i === count - 1 && Math.random() < 0.35 ? 'Aprendiz' : 'Aventureiro', party.id);
       party.memberIds.push(v.id);
       state.visitors.push(v);
+      entered += 1;
     }
     addLog(state, 'info', `O bando "${party.name}" adentrou os portões.`, party.id, 'party');
   } else {
-    // Solo apprentice or adventurer
-    const tier: AdventurerTier = Math.random() < 0.48 ? 'Aprendiz' : 'Aventureiro';
+    const tier: AdventurerTier = Math.random() < 0.52 ? 'Aprendiz' : 'Aventureiro';
     const v = createVisitor(state, tier, null);
     state.visitors.push(v);
+    entered += 1;
   }
+
+  chargeGateEntryFee(state, entered);
+  const newAlive = state.visitors.filter((v) => v.alive).length;
+  if (newAlive > (state.peakVisitors || 0)) state.peakVisitors = newAlive;
+  checkBadges(state);
 }
 
 export function stepSimulation(state: GameState, rawDt: number) {
+  if (state.gameOver) return;
   const dt = Math.min(rawDt, 0.08) * (state.paused ? 0 : state.speed);
   if (dt <= 0) return;
 
@@ -3964,15 +4754,9 @@ export function stepSimulation(state: GameState, rawDt: number) {
       b.prodTimer = (b.prodTimer ?? eff.passiveIntervalSec) - dt;
       if (b.prodTimer <= 0) {
         b.prodTimer = eff.passiveIntervalSec;
-        const g = eff.passiveGold;
         const mat = eff.passiveMaterials;
         const ess = eff.passiveEssence;
-        if (g > 0) {
-          state.resources.gold += g;
-          b.totalProducedGold = (b.totalProducedGold || 0) + g;
-          b.totalRevenue += g;
-          state.totalRevenue += g;
-        }
+        // Zero ouro passivo: apenas materiais/essência/caça podem ser produzidos passivamente.
         if (mat > 0) {
           state.resources.materials += mat;
           b.totalProducedMaterials = (b.totalProducedMaterials || 0) + mat;
@@ -4026,7 +4810,6 @@ export function stepSimulation(state: GameState, rawDt: number) {
           }
         }
         const parts: string[] = [];
-        if (g > 0) parts.push(`+${g}o`);
         if (mat > 0) parts.push(`+${mat}m`);
         if (ess > 0) parts.push(`+${ess}e`);
         if (parts.length > 0) {
@@ -4061,18 +4844,35 @@ export function stepSimulation(state: GameState, rawDt: number) {
       b.totalUpkeepPaid = (b.totalUpkeepPaid || 0) + bUpkeep;
       totalUpkeep += bUpkeep;
     }
-    const insolvent = state.resources.gold < totalUpkeep;
-    state.resources.gold = Math.max(0, state.resources.gold - totalUpkeep);
+    // Permite que o saldo fique NEGATIVO por causa da manutenção!
+    state.resources.gold = Math.round(state.resources.gold - totalUpkeep);
+    if (totalUpkeep > 0) {
+      recordGoldTx(state, -totalUpkeep, 'upkeep', `Manutenção diária (Dia ${state.day})`);
+    }
+    const insolvent = state.resources.gold < 0;
     state.resources.materials += diff.materialGainPerDay;
     if (insolvent) {
       state.bankruptDays = (state.bankruptDays || 0) + 1;
+      const remaining = Math.max(0, state.resources.gold - BANKRUPTCY_DEBT_THRESHOLD);
       addLog(
         state,
         'warning',
-        `Dia ${state.day}: INADIMPLÊNCIA! Caixa insuficiente para pagar ${totalUpkeep}o de manutenção. Reputação caiu e aventureiros podem partir!`
+        `Dia ${state.day}: DÍVIDA! Saldo negativo (${formatGold(state.resources.gold)}) após manutenção de ${formatGold(totalUpkeep)}. Margem até falência (${formatGold(BANKRUPTCY_DEBT_THRESHOLD)}): ${formatGold(remaining)}.`
       );
       for (const v of state.visitors) {
         if (v.alive) v.mood = clamp(v.mood - 6, 0, 100);
+      }
+      if (state.resources.gold <= BANKRUPTCY_DEBT_THRESHOLD) {
+        state.gameOver = true;
+        state.gameOverReason = 'bankruptcy';
+        state.paused = true;
+        state.debtAlertStage = 4;
+        addLog(
+          state,
+          'warning',
+          `GAME OVER (FALÊNCIA): A dívida atingiu ${formatGold(BANKRUPTCY_DEBT_THRESHOLD)} de ouro e o parque encerrou as atividades!`
+        );
+        sound.error();
       }
     } else {
       if ((state.bankruptDays || 0) > 0) {
@@ -4081,11 +4881,11 @@ export function stepSimulation(state: GameState, rawDt: number) {
       addLog(
         state,
         'info',
-        `Dia ${state.day}: +${diff.materialGainPerDay} materiais · manutenção -${totalUpkeep} ouro.`
+        `Dia ${state.day}: +${diff.materialGainPerDay} materiais · manutenção -${formatGold(totalUpkeep)} ouro.`
       );
     }
+    checkBadges(state);
     // Snapshot previous day's financial history before starting new day
-    const prevSeason = state.season || getSeasonForDay(state.day);
     const totalRevAll = state.buildings.reduce((s, b) => s + Math.round(b.totalRevenue || 0), 0);
     const totalExpAll = state.buildings.reduce(
       (s, b) => s + Math.round((b.totalUpkeepPaid || 0) + (b.totalWagesPaid || 0)),
@@ -4104,19 +4904,9 @@ export function stepSimulation(state: GameState, rawDt: number) {
     }
     recalculateParkPrestige(state);
 
-    // Update season & weather!
-    const newSeason = getSeasonForDay(state.day);
-    state.season = newSeason;
-    state.weather = pickWeatherForSeason(newSeason);
-    if (newSeason !== prevSeason) {
-      const sDef = SEASONS[newSeason];
-      addLog(
-        state,
-        'info',
-        `Nova estação: ${sDef.label}! (${sDef.effectLabel})`
-      );
-      addFloat(state, state.gatePos.x, state.gatePos.y - 1, `${sDef.label}!`, '#ffe082', 52);
-    }
+    // Seasons disabled: keep constant sunny daylight
+    state.season = 'primavera';
+    state.weather = 'sol';
 
     const histEntry: DailyHistoryEntry = {
       day: state.day,
@@ -4172,6 +4962,7 @@ export function stepSimulation(state: GameState, rawDt: number) {
       const takenGold = Math.min(state.resources.gold, wantGold);
       if (takenGold > 0) {
         state.resources.gold -= takenGold;
+        recordGoldTx(state, -takenGold, 'theft', `Saque: ${m.name}`);
         m.stolenGold = (m.stolenGold || 0) + takenGold;
         addFloat(state, m.x, m.y, `-${takenGold}o!`, '#ff6b54', 44);
       }
@@ -4189,65 +4980,12 @@ export function stepSimulation(state: GameState, rawDt: number) {
         m.stolenEssence = (m.stolenEssence || 0) + 1;
       }
 
-      // Close nearby open buildings out of terror/sabotage (never basic resource facilities; max 2 per monster)
-      const closedCount = m.buildingsClosedCount || 0;
-      const canCloseMore = closedCount < 2;
-      const terrorRadius = 3.8 + Math.min(2.2, age / 50);
-      const threatened = canCloseMore
-        ? state.buildings
-            .filter((b) => {
-              const def = BUILDINGS[b.defId];
-              if (
-                !def ||
-                !b.isOpen ||
-                def.isSpecial ||
-                def.category === 'decor' ||
-                def.category === 'resource' ||
-                !!def.woodYield ||
-                !!def.passiveIntervalSec
-              ) {
-                return false;
-              }
-              return Math.hypot(b.x - m.x, b.y - m.y) <= terrorRadius;
-            })
-            .sort((a, b) => Math.hypot(a.x - m.x, a.y - m.y) - Math.hypot(b.x - m.x, b.y - m.y))
-        : [];
-
-      if (canCloseMore && threatened.length > 0) {
-        const targetB = threatened[0];
-        targetB.isOpen = false;
-        targetB.closedByEvent = true;
-        m.buildingsClosedCount = (m.buildingsClosedCount || 0) + 1;
-        const bDef = BUILDINGS[targetB.defId];
-        // Safely evacuate occupants so they don't get stuck inside a closed building
-        if (bDef?.category !== 'dungeon') {
-          for (const occId of [...targetB.occupantIds]) {
-            const occ = state.visitors.find((vv) => vv.id === occId);
-            if (occ && occ.alive) {
-              const adj = getAdjacentWalkable(state, targetB.x, targetB.y);
-              occ.x = adj.x;
-              occ.y = adj.y;
-              occ.state = 'WANDERING';
-              occ.targetBuildingId = null;
-              occ.activityLabel = `Fugiu de ${m.name}!`;
-            }
-          }
-          targetB.occupantIds = [];
-        }
-        addFloat(state, targetB.x, targetB.y, 'FECHADO!', '#ff5c45', 50);
-        spawnParticles(state, targetB.x, targetB.y, 'smoke', 6, '#3a2c2c');
+      // Removida a mecânica de monstros fecharem instalações por terror!
+      if (takenGold > 0) {
         addLog(
           state,
           'warning',
-          `${m.name} aterrorizou ${getBuildingDisplayName(targetB)} (fechado) e saqueou recursos!`,
-          targetB.id,
-          'building'
-        );
-      } else if (takenGold > 0) {
-        addLog(
-          state,
-          'warning',
-          `${m.name} continua solto e roubou ${takenGold}o do parque!`
+          `${m.name} continua solto e roubou ${formatGold(takenGold)} de ouro do parque!`
         );
       }
 
@@ -4264,14 +5002,22 @@ export function stepSimulation(state: GameState, rawDt: number) {
     const isWide = (m.footprint || 1) === 2;
     const tile = state.tiles[ty]?.[tx];
     const tile2 = isWide ? state.tiles[ty]?.[tx + 1] : tile;
-    if (
+    const canPass =
       tile &&
       tile.unlocked &&
       tile2 &&
       tile2.unlocked &&
-      ((m.isAquatic && tile.terrain === 'water' && tile2.terrain === 'water') ||
-        (!m.isAquatic && tile.terrain !== 'water' && tile2.terrain !== 'water' && !tile.buildingId && !tile2.buildingId))
-    ) {
+      (m.canFly
+        ? true
+        : (m.isAquatic && tile.terrain === 'water' && tile2.terrain === 'water') ||
+          (!m.isAquatic &&
+            tile.terrain !== 'water' &&
+            tile2.terrain !== 'water' &&
+            !isBlockingObstacleAt(state, tx, ty) &&
+            (!isWide || !isBlockingObstacleAt(state, tx + 1, ty)) &&
+            !tile.buildingId &&
+            !tile2.buildingId));
+    if (canPass) {
       m.facing = targetX >= m.x ? 1 : -1;
       m.x = targetX;
       m.y = targetY;
@@ -4289,15 +5035,66 @@ export function stepSimulation(state: GameState, rawDt: number) {
     }
   }
 
+  // Escalating debt alerts & Game Over checks
+  if (state.mode === 'PLAYING') {
+    const aliveVisitors = state.visitors.filter((v) => v.alive);
+    const prevDebtStage = state.debtAlertStage || 0;
+    const newDebtStage = getDebtAlertStage(state.resources.gold);
+
+    if (newDebtStage >= 4 || state.resources.gold <= BANKRUPTCY_DEBT_THRESHOLD) {
+      state.debtAlertStage = 4;
+      state.gameOver = true;
+      state.gameOverReason = 'bankruptcy';
+      state.paused = true;
+      addLog(
+        state,
+        'warning',
+        `GAME OVER (FALÊNCIA): Sua dívida atingiu ${formatGold(BANKRUPTCY_DEBT_THRESHOLD)} de ouro!`
+      );
+      sound.error();
+      return;
+    }
+
+    if (newDebtStage !== prevDebtStage) {
+      state.debtAlertStage = newDebtStage;
+      if (newDebtStage > prevDebtStage) {
+        const tips = getDebtRecoveryTips(state);
+        const remaining = Math.max(0, state.resources.gold - BANKRUPTCY_DEBT_THRESHOLD);
+        if (newDebtStage === 3) {
+          addLog(
+            state,
+            'warning',
+            `RISCO CRÍTICO DE FALÊNCIA (${formatGold(state.resources.gold)})! Falta apenas ${formatGold(remaining)} para perder o jogo. Dica: ${tips[0]}`
+          );
+          sound.error();
+        } else if (newDebtStage === 2) {
+          addLog(
+            state,
+            'warning',
+            `ALERTA GRAVE DE DÍVIDA (${formatGold(state.resources.gold)})! Metade do limite até falência (${formatGold(BANKRUPTCY_DEBT_THRESHOLD)}). Dica: ${tips[0]}`
+          );
+        }
+      }
+    }
+
+    if (
+      aliveVisitors.length === 0 &&
+      (state.peakVisitors || 0) > 0 &&
+      (state.departuresCount || 0) > 0
+    ) {
+      state.gameOver = true;
+      state.gameOverReason = 'all_abandoned';
+      state.paused = true;
+      addLog(state, 'warning', 'GAME OVER: Todos os aventureiros abandonaram o parque!');
+      return;
+    }
+  }
+
   // Update visitors
-  const activeSeasonDef = SEASONS[state.season || getSeasonForDay(state.day)];
   for (const v of state.visitors) {
     if (!v.alive) continue;
     v.parkTime += dt;
-    v.hunger = clamp(v.hunger + dt * 0.42 * activeSeasonDef.hungerMult, 0, 100);
-    if (activeSeasonDef.energyDrainMult > 1.05 && v.state === 'WANDERING') {
-      v.energy = clamp(v.energy - dt * 0.14 * (activeSeasonDef.energyDrainMult - 1), 0, 100);
-    }
+    v.hunger = clamp(v.hunger + dt * 0.42, 0, 100);
     // Eat carried cooked meal if hungry
     if (v.hunger > 68 && (v.cookedMeals || 0) > 0) {
       v.cookedMeals -= 1;
@@ -4578,6 +5375,17 @@ export function stepSimulation(state: GameState, rawDt: number) {
       v.state = 'WANDERING';
       v.activityTimer = 0.8;
     } else if (v.state === 'LEAVING') {
+      const nearGate = Math.hypot(v.x - state.gatePos.x, v.y - state.gatePos.y) <= 2.4;
+      if (!nearGate) {
+        const toGate = findPath(state, v.x, v.y, state.gatePos.x, state.gatePos.y, false);
+        if (toGate.length > 0) {
+          v.path = toGate;
+          continue;
+        }
+        if (returnVisitorToNearestPath(state, v, 'Voltando ao caminho')) {
+          continue;
+        }
+      }
       if (v.wantsToLeave) {
         // Permanently departs park (consequence of mismanagement/low mood/hunger)
         if (v.questTimer < 50000) {
@@ -4678,13 +5486,17 @@ export function stepSimulation(state: GameState, rawDt: number) {
           if (Math.hypot(prey.x - v.x, prey.y - v.y) < 2.3) {
             resolveAnimalHunt(state, v, prey);
           } else {
-            const p = findPath(state, v.x, v.y, Math.round(prey.x), Math.round(prey.y));
+            const p = findPath(state, v.x, v.y, Math.round(prey.x), Math.round(prey.y), true);
             if (p.length > 0) v.path = p;
-            else v.huntingAnimalId = null;
+            else {
+              v.huntingAnimalId = null;
+              returnVisitorToNearestPath(state, v, 'Voltando ao caminho');
+            }
           }
           continue;
         }
         v.huntingAnimalId = null;
+        returnVisitorToNearestPath(state, v, 'Voltando ao caminho');
       }
       if (v.huntingMonsterId) {
         const mon = state.monsters.find((m) => m.id === v.huntingMonsterId && m.respawnTimer <= 0);
@@ -4703,16 +5515,27 @@ export function stepSimulation(state: GameState, rawDt: number) {
             resolveMonsterSkirmish(state, mon, allies.length > 0 ? allies : [v]);
           } else {
             const standOff = getStandOffTile(state, mon, Math.abs(v.name.charCodeAt(0) + v.level));
-            const path = findPath(state, v.x, v.y, standOff.x, standOff.y);
+            const path = findPath(state, v.x, v.y, standOff.x, standOff.y, true);
             if (path.length > 0) {
               v.path = path;
             } else {
               v.huntingMonsterId = null;
+              returnVisitorToNearestPath(state, v, 'Voltando ao caminho');
             }
           }
           continue;
         }
         v.huntingMonsterId = null;
+        returnVisitorToNearestPath(state, v, 'Voltando ao caminho');
+      }
+      // Never leave idle wandering heroes stranded on grass/sand — always head back to nearest path!
+      if (!v.inBoat) {
+        const curTile = state.tiles[clamp(Math.round(v.y), 0, GRID_SIZE - 1)]?.[clamp(Math.round(v.x), 0, GRID_SIZE - 1)];
+        if (!isPathTile(curTile)) {
+          if (returnVisitorToNearestPath(state, v, 'Voltando ao caminho')) {
+            continue;
+          }
+        }
       }
       v.activityTimer -= dt;
       if (v.activityTimer <= 0) {
@@ -4740,6 +5563,14 @@ export function stepSimulation(state: GameState, rawDt: number) {
     p.alpha = 1 - p.life / p.maxLife;
   }
   state.particles = state.particles.filter((p) => p.life < p.maxLife);
+
+  // Update lightning strike beam effects
+  if (state.lightningEffects && state.lightningEffects.length > 0) {
+    for (const fx of state.lightningEffects) {
+      fx.life += dt;
+    }
+    state.lightningEffects = state.lightningEffects.filter((fx) => fx.life < fx.maxLife);
+  }
 }
 
 // === Player Build & Park Actions ===
@@ -4752,6 +5583,7 @@ export function placePath(state: GameState, x: number, y: number): boolean {
     const cost = { gold: PATH_COST.gold * 2, materials: PATH_COST.materials + 1, essence: 0 };
     if (!canAfford(state.resources, cost)) return false;
     deductResources(state.resources, cost);
+    if (cost.gold > 0) recordGoldTx(state, -cost.gold, 'build', 'Ponte');
     t.isBridge = true;
     t.hasPath = true;
     sound.build();
@@ -4759,6 +5591,7 @@ export function placePath(state: GameState, x: number, y: number): boolean {
   }
   if (!canAfford(state.resources, PATH_COST)) return false;
   deductResources(state.resources, PATH_COST);
+  if (PATH_COST.gold > 0) recordGoldTx(state, -PATH_COST.gold, 'build', 'Caminho');
   t.hasPath = true;
   sound.build();
   return true;
@@ -4769,6 +5602,7 @@ export function placeWater(state: GameState, x: number, y: number): boolean {
   if (!t || !t.unlocked || t.terrain === 'water' || t.buildingId || t.hasPath) return false;
   if (!canAfford(state.resources, WATER_COST)) return false;
   deductResources(state.resources, WATER_COST);
+  if (WATER_COST.gold > 0) recordGoldTx(state, -WATER_COST.gold, 'build', 'Água');
   t.terrain = 'water';
   t.flowerVariant = 0;
   // Gently relocate any non-boat visitor currently standing on the newly flooded tile
@@ -4789,6 +5623,7 @@ export function placeSand(state: GameState, x: number, y: number): boolean {
   if (!t || !t.unlocked || t.terrain === 'water' || t.terrain === 'sand' || t.buildingId || t.hasPath) return false;
   if (!canAfford(state.resources, SAND_COST)) return false;
   deductResources(state.resources, SAND_COST);
+  if (SAND_COST.gold > 0) recordGoldTx(state, -SAND_COST.gold, 'build', 'Areia');
   t.terrain = 'sand';
   t.flowerVariant = Math.random() < 0.25 ? 1 : 0;
   sound.build();
@@ -4832,7 +5667,7 @@ export function canMoveBuildingTo(
   const def = BUILDINGS[b.defId];
   if (!def) return { ok: false, reason: 'Instalação inválida.' };
   if (b.defId === 'portao_real') {
-    return { ok: false, reason: 'O Portão Real não pode ser movido.' };
+    return { ok: false, reason: 'Esta estrutura não pode ser movida.' };
   }
   const sourceTile = state.tiles[b.y]?.[b.x];
   if (!sourceTile?.unlocked) {
@@ -4966,9 +5801,10 @@ export function placeBuilding(
   const def = BUILDINGS[defId];
   const cost = getBuildingCost(def, state.difficulty);
   deductResources(state.resources, cost);
+  if (cost.gold > 0) recordGoldTx(state, -cost.gold, 'build', `Construção: ${def.shortName}`);
 
-  // Auto-merge with an adjacent identical building (same defId, tier < 4)!
-  if (!def.isSpecial) {
+  // Auto-merge with an adjacent identical building (same defId, tier < 4), NEVER for decor/trees!
+  if (!def.isSpecial && def.category !== 'decor') {
     const dirs = [
       [1, 0],
       [-1, 0],
@@ -5024,9 +5860,11 @@ export function demolishAt(state: GameState, x: number, y: number): boolean {
     // Refund 45% of gold & materials
     if (def) {
       const cost = getBuildingCost(def, state.difficulty);
-      state.resources.gold += Math.round(cost.gold * 0.45);
+      const refundGold = Math.round(cost.gold * 0.45);
+      state.resources.gold += refundGold;
       state.resources.materials += Math.round(cost.materials * 0.45);
-      addFloat(state, x, y, `+${Math.round(cost.gold * 0.45)} Ouro`, '#d9b56c', 36);
+      if (refundGold > 0) recordGoldTx(state, refundGold, 'refund', `Demolição: ${def.shortName}`);
+      addFloat(state, x, y, `+${refundGold} Ouro`, '#d9b56c', 36);
     }
     // Release occupants
     for (const v of state.visitors) {
@@ -5045,7 +5883,9 @@ export function demolishAt(state: GameState, x: number, y: number): boolean {
   if (t.hasPath || t.isBridge) {
     t.hasPath = false;
     t.isBridge = false;
-    state.resources.gold += Math.round(PATH_COST.gold * 0.5);
+    const refund = Math.round(PATH_COST.gold * 0.5);
+    state.resources.gold += refund;
+    if (refund > 0) recordGoldTx(state, refund, 'refund', 'Demolição: Caminho');
     return true;
   }
   if (t.terrain === 'water' || t.terrain === 'sand') {
@@ -5075,6 +5915,7 @@ export function expandSector(state: GameState, sectorId: string): { ok: boolean;
     return { ok: false, reason: 'Recursos insuficientes para expansão.' };
   }
   deductResources(state.resources, cost);
+  if (cost.gold > 0) recordGoldTx(state, -cost.gold, 'expansion', `Expansão: ${sector.name}`);
   sector.unlocked = true;
   for (let y = sector.minY; y <= sector.maxY; y++) {
     for (let x = sector.minX; x <= sector.maxX; x++) {
@@ -5145,108 +5986,272 @@ export function makeSnapshot(state: GameState): UISnapshot {
     season: state.season || getSeasonForDay(state.day),
     weather: state.weather || 'sol',
     dailyHistory: Array.isArray(state.dailyHistory) ? state.dailyHistory.slice(-14) : [],
+    lightningLevel: state.lightningLevel || 1,
+    lightningKills: state.lightningKills || 0,
+    peakVisitors: state.peakVisitors || alive.length,
+    totalMonstersKilled: state.totalMonstersKilled || 0,
+    debtAlertStage: getDebtAlertStage(state.resources.gold),
+    gameOver: !!state.gameOver,
+    gameOverReason: state.gameOverReason || null,
+    unlockedBadges: Array.isArray(state.unlockedBadges) ? [...state.unlockedBadges] : [],
+    tutorialDismissed: !!state.tutorialDismissed,
   };
 }
 
-export function saveGame(state: GameState) {
+export function unlockBadge(state: GameState, badgeId: string) {
+  if (!Array.isArray(state.unlockedBadges)) state.unlockedBadges = [];
+  if (state.unlockedBadges.includes(badgeId)) return;
+  const def = BADGE_DEFS.find((b) => b.id === badgeId);
+  if (!def) return;
+  state.unlockedBadges.push(badgeId);
+  addLog(state, 'legend', `🏅 Emblema conquistado: ${def.name}! (${def.description})`);
+}
+
+export function getBadgeProgress(state: UISnapshot | GameState, badgeId: string): number {
+  const alive = state.visitors.filter((v) => v.alive && !(v.state === 'ON_QUEST' && v.questTimer > 50000)).length;
+  switch (badgeId) {
+    case 'pop_25':
+    case 'pop_100':
+    case 'pop_500':
+    case 'pop_1000':
+      return Math.max(state.peakVisitors || 0, alive);
+    case 'gold_5k':
+    case 'gold_25k':
+      return Math.max(0, Math.round(state.resources.gold));
+    case 'dungeons_5':
+    case 'dungeons_25':
+      return state.totalDungeonsCleared || 0;
+    case 'monsters_10':
+    case 'monsters_50':
+      return state.totalMonstersKilled || 0;
+    case 'lightning_kill':
+      return state.lightningKills || 0;
+    case 'calamity_1':
+      return state.unlockedBadges?.includes('calamity_1') ? 1 : 0;
+    case 'merge_tier4':
+      return state.buildings.some((b) => (b.mergeTier || 1) >= 4) ? 1 : 0;
+    case 'survive_day10':
+    case 'survive_day30':
+      return state.day || 1;
+    default:
+      return 0;
+  }
+}
+
+export function checkBadges(state: GameState) {
+  for (const b of BADGE_DEFS) {
+    if (getBadgeProgress(state, b.id) >= b.goal) {
+      unlockBadge(state, b.id);
+    }
+  }
+}
+
+function getSlotKey(slot: 1 | 2 | 3): string {
+  return `${SAVE_SLOT_PREFIX}${slot}`;
+}
+
+function hydrateLoadedState(parsed: GameState): GameState | null {
+  if (!parsed || !parsed.tiles || !parsed.buildings) return null;
+  parsed.floatingTexts = [];
+  parsed.particles = [];
+  parsed.lightningEffects = [];
+  if (!parsed.parkName) parsed.parkName = 'Cidadela dos Heróis';
+  if (!parsed.monsters) parsed.monsters = [];
+  if (!Array.isArray(parsed.animals)) parsed.animals = [];
+  if (parsed.nextEventTimer === undefined) parsed.nextEventTimer = 95;
+  if (parsed.activeEventLabel === undefined) parsed.activeEventLabel = null;
+  if (parsed.eventQueuePaused === undefined) parsed.eventQueuePaused = false;
+  if (!Array.isArray(parsed.eventQueue)) parsed.eventQueue = [];
+  if (!parsed.parkRules) parsed.parkRules = getDefaultParkRules();
+  if (!parsed.huntStats) parsed.huntStats = getDefaultHuntStats();
+  if (parsed.bankruptDays === undefined) parsed.bankruptDays = 0;
+  if (parsed.departuresCount === undefined) parsed.departuresCount = 0;
+  if (parsed.lightningLevel === undefined) parsed.lightningLevel = 1;
+  if (parsed.lightningKills === undefined) parsed.lightningKills = 0;
+  if (parsed.peakVisitors === undefined) parsed.peakVisitors = (parsed.visitors || []).filter((v) => v.alive).length;
+  if (parsed.totalMonstersKilled === undefined) parsed.totalMonstersKilled = 0;
+  if (parsed.debtAlertStage === undefined) parsed.debtAlertStage = getDebtAlertStage(parsed.resources?.gold || 0);
+  if (parsed.gameOver === undefined) parsed.gameOver = false;
+  if (parsed.gameOverReason === undefined) parsed.gameOverReason = null;
+  if ((parsed.gameOverReason as string) === 'hr_takeovers') parsed.gameOverReason = 'bankruptcy';
+  if (!Array.isArray(parsed.unlockedBadges)) parsed.unlockedBadges = [];
+  parsed.unlockedBadges = parsed.unlockedBadges.filter((id) => id !== 'hr_survivor');
+  // Migrate away legacy HR buildings/tiles safely
+  parsed.buildings = parsed.buildings.filter((b) => (b.defId as string) !== 'departamento_rh');
+  for (const row of parsed.tiles) {
+    if (!Array.isArray(row)) continue;
+    for (const tile of row) {
+      if (tile && 'seizedByHR' in tile) {
+        delete (tile as { seizedByHR?: boolean }).seizedByHR;
+      }
+      if (tile?.buildingId && !parsed.buildings.some((b) => b.id === tile.buildingId)) {
+        tile.buildingId = null;
+      }
+    }
+  }
+  // Migrate buildings
+  for (const b of parsed.buildings) {
+    if (b.totalUpkeepPaid === undefined) b.totalUpkeepPaid = 0;
+    if (b.totalWagesPaid === undefined) b.totalWagesPaid = 0;
+    if (b.extraFloors === undefined) b.extraFloors = 0;
+    if (b.bossLevelBonus === undefined) b.bossLevelBonus = 0;
+    if (b.treasureLevel === undefined) b.treasureLevel = 0;
+    if (b.trapLevel === undefined) b.trapLevel = 0;
+    if (b.hoardGold === undefined) b.hoardGold = 0;
+    if (b.lootBankGold === undefined) b.lootBankGold = 0;
+    if (b.totalHeroGoldLooted === undefined) b.totalHeroGoldLooted = 0;
+    if (b.mergeTier === undefined) b.mergeTier = 1;
+    if (b.wildlifeLevel === undefined) b.wildlifeLevel = BUILDINGS[b.defId]?.wildlifeBreedKind ? 0 : undefined;
+    if (isWorkBuilding(BUILDINGS[b.defId]) && b.woodWage === undefined) {
+      b.woodWage = BUILDINGS[b.defId].defaultWorkWage ?? BUILDINGS[b.defId].defaultWoodWage ?? 16;
+    }
+  }
+  // Ensure flying flags are hydrated on monsters
+  for (const m of parsed.monsters) {
+    if (m.canFly === undefined) m.canFly = !!MONSTER_DEFS[m.kind]?.canFly;
+  }
+  // Migrate visitors and rescue anyone stuck in water without a boat
+  for (const v of parsed.visitors || []) {
+    if (!v.attributes) v.attributes = rollAttributes3d6();
+    if (!Array.isArray(v.diceRolls)) v.diceRolls = [];
+    if (!Array.isArray(v.statGear)) v.statGear = [];
+    if (v.hasFishingRod === undefined) v.hasFishingRod = false;
+    if (v.rawMeat === undefined) v.rawMeat = 0;
+    if (v.cookedMeals === undefined) v.cookedMeals = 0;
+    if (v.debtGold === undefined) v.debtGold = 0;
+    if (v.renown === undefined) v.renown = 0;
+    if (v.animalsHunted === undefined) v.animalsHunted = 0;
+    if (v.duelsWon === undefined) v.duelsWon = 0;
+    if (v.duelsLost === undefined) v.duelsLost = 0;
+    if (!v.faction) v.faction = pickFactionForClass(v.advClass);
+    if (v.boatReturning === undefined) v.boatReturning = false;
+    if (v.alive && !v.inBoat && v.state !== 'ON_QUEST' && v.state !== 'IN_BUILDING') {
+      const curTile = parsed.tiles[Math.round(v.y)]?.[Math.round(v.x)];
+      if (curTile && curTile.terrain === 'water' && !curTile.isBridge) {
+        const dry = getAdjacentWalkable(parsed, Math.round(v.x), Math.round(v.y));
+        v.x = dry.x;
+        v.y = dry.y;
+        v.path = [];
+      }
+    }
+  }
+  if (!parsed.season) parsed.season = getSeasonForDay(parsed.day || 1);
+  if (!parsed.weather) parsed.weather = 'sol';
+  if (!Array.isArray(parsed.dailyHistory)) parsed.dailyHistory = [];
+  for (const p of parsed.parties || []) {
+    if (!p.faction) p.faction = pick(FACTION_ORDER);
+  }
+  ensureEventQueue(parsed);
+  return parsed;
+}
+
+export function getSaveSlotsMeta(): SaveSlotMeta[] {
+  const slots: Array<1 | 2 | 3> = [1, 2, 3];
+  return slots.map((slot) => {
+    try {
+      const raw =
+        localStorage.getItem(getSlotKey(slot)) || (slot === 1 ? localStorage.getItem(SAVE_KEY) : null);
+      if (!raw) return { slot, exists: false };
+      const parsed = JSON.parse(raw) as GameState & { __savedAt?: number };
+      if (!parsed || !parsed.tiles) return { slot, exists: false };
+      return {
+        slot,
+        exists: true,
+        parkName: parsed.parkName || 'Cidadela dos Heróis',
+        day: parsed.day || 1,
+        gold: Math.round(parsed.resources?.gold || 0),
+        aliveCount: (parsed.visitors || []).filter((v) => v.alive).length,
+        difficulty: parsed.difficulty || 'normal',
+        savedAt: parsed.__savedAt,
+      };
+    } catch {
+      return { slot, exists: false };
+    }
+  });
+}
+
+export function saveGame(state: GameState, slot: 1 | 2 | 3 = 1): boolean {
   try {
     const clean = {
       ...state,
       floatingTexts: [],
       particles: [],
+      lightningEffects: [],
+      __savedAt: Date.now(),
     };
-    localStorage.setItem(SAVE_KEY, JSON.stringify(clean));
-  } catch {
-    // Ignore storage quota errors gracefully
-  }
-}
-
-export function hasSavedGame(): boolean {
-  try {
-    return !!localStorage.getItem(SAVE_KEY);
+    const json = JSON.stringify(clean);
+    localStorage.setItem(getSlotKey(slot), json);
+    if (slot === 1) localStorage.setItem(SAVE_KEY, json);
+    return true;
   } catch {
     return false;
   }
 }
 
-export function loadSavedGame(): GameState | null {
+export function hasSavedGame(): boolean {
   try {
-    const raw = localStorage.getItem(SAVE_KEY);
+    return (
+      !!localStorage.getItem(SAVE_KEY) ||
+      !!localStorage.getItem(getSlotKey(1)) ||
+      !!localStorage.getItem(getSlotKey(2)) ||
+      !!localStorage.getItem(getSlotKey(3))
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function loadSavedGame(slot?: 1 | 2 | 3): GameState | null {
+  try {
+    const raw = slot
+      ? localStorage.getItem(getSlotKey(slot)) || (slot === 1 ? localStorage.getItem(SAVE_KEY) : null)
+      : localStorage.getItem(getSlotKey(1)) ||
+        localStorage.getItem(SAVE_KEY) ||
+        localStorage.getItem(getSlotKey(2)) ||
+        localStorage.getItem(getSlotKey(3));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as GameState;
-    if (!parsed || !parsed.tiles || !parsed.buildings) return null;
-    parsed.floatingTexts = [];
-    parsed.particles = [];
-    if (!parsed.parkName) parsed.parkName = 'Cidadela dos Heróis';
-    if (!parsed.monsters) parsed.monsters = [];
-    if (!Array.isArray(parsed.animals)) parsed.animals = [];
-    if (parsed.nextEventTimer === undefined) parsed.nextEventTimer = 95;
-    if (parsed.activeEventLabel === undefined) parsed.activeEventLabel = null;
-    if (parsed.eventQueuePaused === undefined) parsed.eventQueuePaused = false;
-    if (!Array.isArray(parsed.eventQueue)) parsed.eventQueue = [];
-    if (!parsed.parkRules) parsed.parkRules = getDefaultParkRules();
-    if (!parsed.huntStats) parsed.huntStats = getDefaultHuntStats();
-    if (parsed.bankruptDays === undefined) parsed.bankruptDays = 0;
-    if (parsed.departuresCount === undefined) parsed.departuresCount = 0;
-    // Migrate buildings
-    for (const b of parsed.buildings) {
-      if (b.totalUpkeepPaid === undefined) b.totalUpkeepPaid = 0;
-      if (b.totalWagesPaid === undefined) b.totalWagesPaid = 0;
-      if (b.extraFloors === undefined) b.extraFloors = 0;
-      if (b.bossLevelBonus === undefined) b.bossLevelBonus = 0;
-      if (b.treasureLevel === undefined) b.treasureLevel = 0;
-      if (b.trapLevel === undefined) b.trapLevel = 0;
-      if (b.hoardGold === undefined) b.hoardGold = 0;
-      if (b.lootBankGold === undefined) b.lootBankGold = 0;
-      if (b.totalHeroGoldLooted === undefined) b.totalHeroGoldLooted = 0;
-      if (b.mergeTier === undefined) b.mergeTier = 1;
-      if (b.wildlifeLevel === undefined) b.wildlifeLevel = BUILDINGS[b.defId]?.wildlifeBreedKind ? 0 : undefined;
-      if (isWorkBuilding(BUILDINGS[b.defId]) && b.woodWage === undefined) {
-        b.woodWage = BUILDINGS[b.defId].defaultWorkWage ?? BUILDINGS[b.defId].defaultWoodWage ?? 16;
-      }
-    }
-    // Migrate visitors and rescue anyone stuck in water without a boat
-    for (const v of parsed.visitors || []) {
-      if (!v.attributes) v.attributes = rollAttributes3d6();
-      if (!Array.isArray(v.diceRolls)) v.diceRolls = [];
-      if (!Array.isArray(v.statGear)) v.statGear = [];
-      if (v.hasFishingRod === undefined) v.hasFishingRod = false;
-      if (v.rawMeat === undefined) v.rawMeat = 0;
-      if (v.cookedMeals === undefined) v.cookedMeals = 0;
-      if (v.debtGold === undefined) v.debtGold = 0;
-      if (v.renown === undefined) v.renown = 0;
-      if (v.animalsHunted === undefined) v.animalsHunted = 0;
-      if (v.duelsWon === undefined) v.duelsWon = 0;
-      if (v.duelsLost === undefined) v.duelsLost = 0;
-      if (!v.faction) v.faction = pickFactionForClass(v.advClass);
-      if (v.boatReturning === undefined) v.boatReturning = false;
-      if (v.alive && !v.inBoat && v.state !== 'ON_QUEST' && v.state !== 'IN_BUILDING') {
-        const curTile = parsed.tiles[Math.round(v.y)]?.[Math.round(v.x)];
-        if (curTile && curTile.terrain === 'water' && !curTile.isBridge) {
-          const dry = getAdjacentWalkable(parsed, Math.round(v.x), Math.round(v.y));
-          v.x = dry.x;
-          v.y = dry.y;
-          v.path = [];
-        }
-      }
-    }
-    if (!parsed.season) parsed.season = getSeasonForDay(parsed.day || 1);
-    if (!parsed.weather) parsed.weather = 'sol';
-    if (!Array.isArray(parsed.dailyHistory)) parsed.dailyHistory = [];
-    for (const p of parsed.parties || []) {
-      if (!p.faction) p.faction = pick(FACTION_ORDER);
-    }
-    ensureEventQueue(parsed);
-    return parsed;
+    return hydrateLoadedState(parsed);
   } catch {
     return null;
   }
 }
 
-export function clearSavedGame() {
+export function clearSavedGame(slot?: 1 | 2 | 3) {
   try {
-    localStorage.removeItem(SAVE_KEY);
+    if (slot) {
+      localStorage.removeItem(getSlotKey(slot));
+      if (slot === 1) localStorage.removeItem(SAVE_KEY);
+    } else {
+      localStorage.removeItem(SAVE_KEY);
+      localStorage.removeItem(getSlotKey(1));
+      localStorage.removeItem(getSlotKey(2));
+      localStorage.removeItem(getSlotKey(3));
+    }
   } catch {
     // ignore
+  }
+}
+
+export function exportSaveJson(state: GameState): string {
+  return JSON.stringify(
+    {
+      ...state,
+      floatingTexts: [],
+      particles: [],
+      lightningEffects: [],
+      __savedAt: Date.now(),
+    },
+    null,
+    2
+  );
+}
+
+export function importSaveJson(raw: string): GameState | null {
+  try {
+    const parsed = JSON.parse(raw) as GameState;
+    return hydrateLoadedState(parsed);
+  } catch {
+    return null;
   }
 }
