@@ -92,15 +92,29 @@ import {
   UISnapshot,
 } from './game/types';
 
-function createCenteredCamera(): Camera {
-  const center = gridToIso(23.5, 23.8, 0);
+function createCenteredCamera(state?: GameState): Camera {
+  if (state) {
+    const startSector =
+      state.sectors.find((s) => s.id === 'inicio') ||
+      state.sectors.find((s) => s.unlocked);
+    if (startSector) {
+      const cx = (startSector.minX + startSector.maxX) / 2;
+      const cy = (startSector.minY + startSector.maxY) / 2 + 0.5;
+      const center = gridToIso(cx, cy, 0);
+      return { x: center.sx, y: center.sy, zoom: 1.0, rotation: 0 };
+    }
+    const g = state.gatePos || { x: 18, y: 47 };
+    const center = gridToIso(g.x, Math.max(0, g.y - 5), 0);
+    return { x: center.sx, y: center.sy, zoom: 1.0, rotation: 0 };
+  }
+  const center = gridToIso(17.5, 42, 0);
   return { x: center.sx, y: center.sy, zoom: 1.0, rotation: 0 };
 }
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stateRef = useRef<GameState>(createInitialGameState('normal'));
-  const cameraRef = useRef<Camera>(createCenteredCamera());
+  const cameraRef = useRef<Camera>(createCenteredCamera(stateRef.current));
   const keysRef = useRef<Set<string>>(new Set());
 
   const [snapshot, setSnapshot] = useState<UISnapshot>(() => makeSnapshot(stateRef.current));
@@ -632,7 +646,7 @@ export default function App() {
     const fresh = createInitialGameState(difficultyChoice);
     fresh.mode = 'PLAYING';
     stateRef.current = fresh;
-    cameraRef.current = createCenteredCamera();
+    cameraRef.current = createCenteredCamera(fresh);
     setSelectedEntity(null);
     setSelectedBuildId(null);
     setSelectedMonsterKind(null);
@@ -653,6 +667,7 @@ export default function App() {
     if (loaded) {
       loaded.mode = 'PLAYING';
       stateRef.current = loaded;
+      cameraRef.current = createCenteredCamera(loaded);
       setDifficultyChoice(loaded.difficulty);
       setSelectedEntity(null);
       setActiveCategory(null);
@@ -670,7 +685,7 @@ export default function App() {
     sound.unlock();
     loaded.mode = 'PLAYING';
     stateRef.current = loaded;
-    cameraRef.current = createCenteredCamera();
+    cameraRef.current = createCenteredCamera(loaded);
     setDifficultyChoice(loaded.difficulty);
     setSelectedEntity(null);
     setActiveCategory(null);
@@ -1274,7 +1289,7 @@ export default function App() {
             </button>
             <button
               onClick={() => {
-                cameraRef.current = createCenteredCamera();
+                cameraRef.current = createCenteredCamera(stateRef.current);
               }}
               title="Centralizar parque"
               className="wood-panel p-1.5 text-[#e8d8b7] hover:text-amber-200 cursor-pointer"

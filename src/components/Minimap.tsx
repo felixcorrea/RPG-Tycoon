@@ -57,7 +57,9 @@ export const Minimap: React.FC<MinimapProps> = ({ gameState, onJumpToGrid }) => 
       for (const b of gameState.buildings) {
         const def = BUILDINGS[b.defId];
         if (!def) continue;
-        if (def.category === 'decor') {
+        if (b.defId === 'buraco') {
+          ctx.fillStyle = '#18100a';
+        } else if (def.category === 'decor') {
           ctx.fillStyle = '#2d4d23';
         } else if (!b.isOpen && !def.isSpecial) {
           ctx.fillStyle = blink ? '#ffea6b' : '#ff4438';

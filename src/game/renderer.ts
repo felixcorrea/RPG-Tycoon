@@ -166,6 +166,205 @@ function drawDiamond(
   ctx.closePath();
 }
 
+function isBuracoAtGrid(state: GameState, gx: number, gy: number): boolean {
+  const x = Math.round(gx);
+  const y = Math.round(gy);
+  const t = state.tiles[y]?.[x];
+  if (!t?.buildingId) return false;
+  const b = state.buildings.find((bb) => bb.id === t.buildingId);
+  return b?.defId === 'buraco';
+}
+
+/**
+ * Draws a pit/chasm tile that seamlessly merges with adjacent `buraco` tiles in rotated isometric space.
+ */
+function drawConnectedBuracoTile(
+  ctx: CanvasRenderingContext2D,
+  state: GameState,
+  gx: number,
+  gy: number,
+  sx: number,
+  sy: number,
+  rot: MapRotation,
+  locked: boolean
+) {
+  const { rx, ry } = rotateGridCoords(gx, gy, rot);
+  const nNE = unrotateGridCoords(rx, ry - 1, rot);
+  const nSE = unrotateGridCoords(rx + 1, ry, rot);
+  const nSW = unrotateGridCoords(rx, ry + 1, rot);
+  const nNW = unrotateGridCoords(rx - 1, ry, rot);
+
+  const hasNE = isBuracoAtGrid(state, nNE.gx, nNE.gy);
+  const hasSE = isBuracoAtGrid(state, nSE.gx, nSE.gy);
+  const hasSW = isBuracoAtGrid(state, nSW.gx, nSW.gy);
+  const hasNW = isBuracoAtGrid(state, nNW.gx, nNW.gy);
+
+  const hw = TILE_W / 2;
+  const hh = TILE_H / 2;
+  // Slightly expand vertices past shared edges so adjacent abyss polygons fuse with zero seams!
+  const inset = 5;
+  const top = { x: sx, y: sy - hh + (hasNE || hasNW ? -1 : inset * 0.55) };
+  const right = { x: sx + hw + (hasNE || hasSE ? 1 : -inset), y: sy };
+  const bottom = { x: sx, y: sy + hh + (hasSE || hasSW ? 1 : -inset * 0.55) };
+  const left = { x: sx - hw + (hasNW || hasSW ? -1 : inset), y: sy };
+
+  const rimColor = locked ? '#524435' : '#7f674c';
+  const rimDark = locked ? '#3b3026' : '#5c4734';
+  const wallLeft = locked ? '#2b221b' : '#402f21';
+  const wallRight = locked ? '#221a14' : '#302318';
+  const abyss = locked ? '#110c09' : '#140d09';
+  const floorHighlight = locked ? '#19120d' : '#1e150e';
+
+  // Full tile base fill along connected edges so diagonal/T/L junctions never show grass slivers
+  ctx.fillStyle = rimDark;
+  ctx.beginPath();
+  ctx.moveTo(sx, sy - hh + (hasNE || hasNW ? -1 : 0));
+  ctx.lineTo(sx + hw + (hasNE || hasSE ? 1 : 0), sy);
+  ctx.lineTo(sx, sy + hh + (hasSE || hasSW ? 1 : 0));
+  ctx.lineTo(sx - hw + (hasNW || hasSW ? -1 : 0), sy);
+  ctx.closePath();
+  ctx.fill();
+
+  // Compute inner abyss diamond pulled inward ONLY along exposed edges
+  const iN = { x: sx, y: sy - hh + (hasNE || hasNW ? -1 : 5) };
+  const iE = { x: sx + hw + (hasNE || hasSE ? 1 : -9), y: sy };
+  const iS = { x: sx, y: sy + hh + (hasSE || hasSW ? 1 : -4.5) };
+  const iW = { x: sx - hw + (hasNW || hasSW ? -1 : 9), y: sy };
+
+  // Extend shared edge triangles cleanly out to the tile seam so two adjacent pits become one mass
+  if (hasNE) {
+    ctx.fillStyle = abyss;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx, sy - hh - 1);
+    ctx.lineTo(sx + hw + 1, sy);
+    ctx.closePath();
+    ctx.fill();
+  }
+  if (hasSE) {
+    ctx.fillStyle = abyss;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx + hw + 1, sy);
+    ctx.lineTo(sx, sy + hh + 1);
+    ctx.closePath();
+    ctx.fill();
+  }
+  if (hasSW) {
+    ctx.fillStyle = abyss;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx, sy + hh + 1);
+    ctx.lineTo(sx - hw - 1, sy);
+    ctx.closePath();
+    ctx.fill();
+  }
+  if (hasNW) {
+    ctx.fillStyle = abyss;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx - hw - 1, sy);
+    ctx.lineTo(sx, sy - hh - 1);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Deep central abyss polygon
+  ctx.fillStyle = abyss;
+  ctx.beginPath();
+  ctx.moveTo(iN.x, iN.y);
+  ctx.lineTo(iE.x, iE.y);
+  ctx.lineTo(iS.x, iS.y);
+  ctx.lineTo(iW.x, iW.y);
+  ctx.closePath();
+  ctx.fill();
+
+  // Subtle recessed dark chasm floor sheen
+  if ((gx + gy) % 2 === 0) {
+    ctx.fillStyle = floorHighlight;
+    ctx.fillRect(Math.round(sx - 5), Math.round(sy + 1), 10, 4);
+  }
+
+  // Exposed rock lip & stepped inner cliff walls ONLY on edges NOT touching another buraco
+  if (!hasNW) {
+    ctx.fillStyle = rimColor;
+    ctx.beginPath();
+    ctx.moveTo(sx - hw, sy);
+    ctx.lineTo(sx, sy - hh);
+    ctx.lineTo(iN.x, iN.y);
+    ctx.lineTo(iW.x, iW.y);
+    ctx.closePath();
+    ctx.fill();
+    // Inner shadowed cliff face dropping down into the pit
+    ctx.fillStyle = wallLeft;
+    ctx.beginPath();
+    ctx.moveTo(iW.x, iW.y);
+    ctx.lineTo(iN.x, iN.y);
+    ctx.lineTo(iN.x, iN.y + 7);
+    ctx.lineTo(iW.x + 5, iW.y + 3.5);
+    ctx.closePath();
+    ctx.fill();
+  }
+  if (!hasNE) {
+    ctx.fillStyle = rimColor;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - hh);
+    ctx.lineTo(sx + hw, sy);
+    ctx.lineTo(iE.x, iE.y);
+    ctx.lineTo(iN.x, iN.y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = wallRight;
+    ctx.beginPath();
+    ctx.moveTo(iN.x, iN.y);
+    ctx.lineTo(iE.x, iE.y);
+    ctx.lineTo(iE.x - 5, iE.y + 3.5);
+    ctx.lineTo(iN.x, iN.y + 7);
+    ctx.closePath();
+    ctx.fill();
+  }
+  if (!hasSW) {
+    ctx.fillStyle = rimDark;
+    ctx.beginPath();
+    ctx.moveTo(sx - hw, sy);
+    ctx.lineTo(iW.x, iW.y);
+    ctx.lineTo(iS.x, iS.y);
+    ctx.lineTo(sx, sy + hh);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#9a8468';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(iW.x, iW.y);
+    ctx.lineTo(iS.x, iS.y);
+    ctx.stroke();
+  }
+  if (!hasSE) {
+    ctx.fillStyle = rimDark;
+    ctx.beginPath();
+    ctx.moveTo(sx + hw, sy);
+    ctx.lineTo(sx, sy + hh);
+    ctx.lineTo(iS.x, iS.y);
+    ctx.lineTo(iE.x, iE.y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#8b755b';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(iS.x, iS.y);
+    ctx.lineTo(iE.x, iE.y);
+    ctx.stroke();
+  }
+
+  // Subtle pebbles along exposed outer rims for organic rocky look
+  const hash = (gx * 31 + gy * 17) & 15;
+  ctx.fillStyle = locked ? '#6b5e50' : '#a69884';
+  if (!hasNW && hash % 2 === 0) ctx.fillRect(Math.round(left.x + 8), Math.round(top.y + 5), 3, 2);
+  if (!hasNE && hash % 3 === 0) ctx.fillRect(Math.round(right.x - 10), Math.round(top.y + 6), 3, 2);
+  if (!hasSW && hash % 4 === 1) ctx.fillRect(Math.round(left.x + 10), Math.round(bottom.y - 5), 2, 2);
+  if (!hasSE && hash % 5 === 2) ctx.fillRect(Math.round(right.x - 12), Math.round(bottom.y - 5), 3, 2);
+}
+
 function drawBuildingAnimatedOverlay(
   ctx: CanvasRenderingContext2D,
   b: BuildingInstance,
@@ -1026,12 +1225,17 @@ export function renderWorld(
         }
         ctx.save();
         if (isHeld) ctx.globalAlpha = 0.28;
-        // Soft pixel shadow oval
-        ctx.fillStyle = 'rgba(18, 22, 12, 0.30)';
-        ctx.beginPath();
-        ctx.ellipse(sx + 2, sy + 4, 24, 11, 0, 0, Math.PI * 2);
-        ctx.fill();
-        drawSprite(ctx, getBuildingSprite(b.defId, b.mergeTier || 1), sx, sy, PIXEL_SCALE);
+        if (b.defId === 'buraco') {
+          const tileLocked = !state.tiles[b.y]?.[b.x]?.unlocked;
+          drawConnectedBuracoTile(ctx, state, b.x, b.y, sx, sy, rot, tileLocked);
+        } else {
+          // Soft pixel shadow oval (only for standing structures/trees, not ground pits!)
+          ctx.fillStyle = 'rgba(18, 22, 12, 0.30)';
+          ctx.beginPath();
+          ctx.ellipse(sx + 2, sy + 4, 24, 11, 0, 0, Math.PI * 2);
+          ctx.fill();
+          drawSprite(ctx, getBuildingSprite(b.defId, b.mergeTier || 1), sx, sy, PIXEL_SCALE);
+        }
         if ((b.mergeTier || 1) >= 2 && def?.category !== 'decor') {
           const mt = Math.min(4, b.mergeTier || 1);
           const badgeColor = mt === 2 ? '#8ed0f0' : mt === 3 ? '#f4c150' : '#df8cff';

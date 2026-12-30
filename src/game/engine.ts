@@ -882,28 +882,76 @@ function spawnParticles(
 
 function buildInitialTiles(sectors: ExpansionSector[]): Tile[][] {
   const tiles: Tile[][] = [];
+  // Fresh random seeds every single time a new game is created!
+  const phaseA = Math.random() * Math.PI * 2;
+  const phaseB = Math.random() * Math.PI * 2;
+  const phaseC = Math.random() * Math.PI * 2;
+  const freqA = 0.22 + Math.random() * 0.16;
+  const freqB = 0.18 + Math.random() * 0.14;
+
+  // Randomized winding river/brook crossing the outer world (avoiding the south-edge starter plot)
+  const riverHorizontal = Math.random() < 0.45;
+  const riverBase = riverHorizontal
+    ? 8 + Math.random() * 20 // y in 8..28 (north of inicio!)
+    : Math.random() < 0.5
+    ? 4 + Math.random() * 6 // west flank (x in 4..10)
+    : 27 + Math.random() * 14; // east flank (x in 27..41)
+  const riverAmp = 1.6 + Math.random() * 3.0;
+  const riverFreq = 0.11 + Math.random() * 0.10;
+  const riverPhase = Math.random() * Math.PI * 2;
+
   for (let y = 0; y < GRID_SIZE; y++) {
     const row: Tile[] = [];
     for (let x = 0; x < GRID_SIZE; x++) {
       const sector =
         sectors.find((s) => x >= s.minX && x <= s.maxX && y >= s.minY && y <= s.maxY) || sectors[0];
-      // Scenic winding brook along the west edge of the central valley inside 48x48 world
-      const brookCenter = 16.4 + Math.sin(y * 0.24) * 1.85;
-      const isWater = Math.abs(x - brookCenter) < 0.8 && y >= 1 && y <= GRID_SIZE - 2;
-      const noise = Math.sin(x * 1.7 + y * 2.3) * 0.5 + Math.cos(x * 0.9 - y * 1.1) * 0.5;
+      const inStart = sector.id === 'inicio';
+      let isWater = false;
+      if (!inStart && y >= 1 && y <= GRID_SIZE - 2 && x >= 1 && x <= GRID_SIZE - 2) {
+        if (riverHorizontal) {
+          const cy = riverBase + Math.sin(x * riverFreq + riverPhase) * riverAmp;
+          isWater = Math.abs(y - cy) < 0.85;
+        } else {
+          const cx = riverBase + Math.sin(y * riverFreq + riverPhase) * riverAmp;
+          isWater = Math.abs(x - cx) < 0.85;
+        }
+      }
+      const noise =
+        Math.sin(x * freqA + phaseA) * Math.cos(y * freqB + phaseB) * 0.65 +
+        Math.sin((x - y) * 0.15 + phaseC) * 0.45;
+      const flowerRoll = Math.random();
       row.push({
         x,
         y,
-        terrain: isWater ? 'water' : noise > 0.35 ? 'meadow' : 'grass',
+        terrain: isWater ? 'water' : noise > 0.24 ? 'meadow' : 'grass',
         unlocked: sector.unlocked,
         sectorId: sector.id,
         hasPath: false,
         buildingId: null,
-        flowerVariant: (x * 7 + y * 13) % 11 === 0 ? ((x + y) % 3) + 1 : 0,
-        grassShade: (Math.sin(x * 3.1 + y * 2.7) + 1) * 0.5,
+        flowerVariant: !isWater && flowerRoll < 0.09 ? (Math.floor(Math.random() * 3) + 1) : 0,
+        grassShade: Math.min(1, Math.max(0, (Math.sin(x * 0.7 + y * 0.5 + phaseA) + 1) * 0.5)),
       });
     }
     tiles.push(row);
+  }
+
+  // Add 2-4 organic random lakes across the locked wilderness
+  const lakeCount = 2 + Math.floor(Math.random() * 3);
+  for (let i = 0; i < lakeCount; i++) {
+    const lx = 4 + Math.floor(Math.random() * (GRID_SIZE - 8));
+    const ly = 4 + Math.floor(Math.random() * 28); // keep north of starter south sector
+    const rx = 2.0 + Math.random() * 2.5;
+    const ry = 1.8 + Math.random() * 2.2;
+    for (let y = Math.max(1, Math.floor(ly - ry - 1)); y <= Math.min(GRID_SIZE - 2, Math.ceil(ly + ry + 1)); y++) {
+      for (let x = Math.max(1, Math.floor(lx - rx - 1)); x <= Math.min(GRID_SIZE - 2, Math.ceil(lx + rx + 1)); x++) {
+        if (tiles[y][x].unlocked) continue;
+        const d = Math.hypot((x - lx) / rx, (y - ly) / ry) + Math.sin(x * 0.9 + y * 0.7 + phaseB) * 0.18;
+        if (d < 1.0) {
+          tiles[y][x].terrain = 'water';
+          tiles[y][x].flowerVariant = 0;
+        }
+      }
+    }
   }
   return tiles;
 }
@@ -1116,8 +1164,9 @@ export function createInitialGameState(difficulty: Difficulty = 'normal'): GameS
   const tiles = buildInitialTiles(sectors);
   const diff = DIFFICULTIES[difficulty];
 
-  const gatePos = { x: 29, y: 29 };
-  const graveyardPos = { x: 19, y: 20 };
+  // Portão Real na BORDA EXTERNA SUL do mapa total (y === GRID_SIZE - 1 = 47)
+  const gatePos = { x: 18, y: GRID_SIZE - 1 };
+  const graveyardPos = { x: 13, y: 38 };
 
   const state: GameState = {
     version: 2,
@@ -1193,115 +1242,200 @@ export function createInitialGameState(difficulty: Difficulty = 'normal'): GameS
   };
   ensureEventQueue(state);
 
-  // Carve main cobblestone road network inside central valley (x:18..29, y:18..29)
-  // Entrada do parque agora na ponta sudeste (29, 29), conectada à estrada principal!
-  for (let y = 20; y <= 29; y++) {
-    state.tiles[y][23].hasPath = true;
-    state.tiles[y][24].hasPath = y >= 23 && y <= 26;
+  // Carve main cobblestone road network inside edge starting valley (x:12..23, y:36..47)
+  // Entrada do parque na borda externa sul (18, 47) conectada à estrada principal!
+  for (let y = 37; y <= 47; y++) {
+    state.tiles[y][18].hasPath = true;
   }
-  for (let x = 19; x <= 28; x++) {
-    state.tiles[24][x].hasPath = true;
+  for (let y = 42; y <= 44; y++) {
+    state.tiles[y][17].hasPath = true;
   }
-  for (let x = 20; x <= 27; x++) {
-    state.tiles[21][x].hasPath = true;
+  for (let x = 14; x <= 22; x++) {
+    state.tiles[43][x].hasPath = true;
   }
-  for (let x = 23; x <= 29; x++) {
-    state.tiles[29][x].hasPath = true;
+  for (let x = 14; x <= 21; x++) {
+    state.tiles[39][x].hasPath = true;
   }
-  state.tiles[28][28].hasPath = true;
-  state.tiles[28][27].hasPath = true;
-  state.tiles[28][23].hasPath = true;
-  state.tiles[27][22].hasPath = true;
-  state.tiles[27][25].hasPath = true;
-  state.tiles[27][26].hasPath = true;
-  state.tiles[26][22].hasPath = true;
-  state.tiles[26][25].hasPath = true;
-  state.tiles[25][22].hasPath = true;
-  state.tiles[25][25].hasPath = true;
-  state.tiles[23][22].hasPath = true;
-  state.tiles[23][26].hasPath = true;
-  state.tiles[22][23].hasPath = true;
-  state.tiles[22][26].hasPath = true;
-  state.tiles[20][19].hasPath = true;
-  state.tiles[20][20].hasPath = true;
+  for (const [px, py] of [
+    [13, 38],
+    [14, 38],
+    [21, 40],
+    [21, 41],
+    [21, 42],
+    [15, 40],
+    [15, 41],
+    [15, 42],
+    [17, 46],
+    [19, 46],
+    [18, 36],
+  ]) {
+    if (state.tiles[py]?.[px]) state.tiles[py][px].hasPath = true;
+  }
 
-  // Charming wooden bridge on west road approach where brook crosses y=24
-  for (let x = 0; x < GRID_SIZE; x++) {
-    if (state.tiles[24][x].terrain === 'water') {
-      state.tiles[24][x].isBridge = true;
+  // Charming wooden bridge on any carved road tile crossing water
+  for (let y = 0; y < GRID_SIZE; y++) {
+    for (let x = 0; x < GRID_SIZE; x++) {
+      if (state.tiles[y][x].hasPath && state.tiles[y][x].terrain === 'water') {
+        state.tiles[y][x].isBridge = true;
+      }
     }
   }
 
-  // Starter fixed structures
+  // Starter fixed structures (portão na borda sul do mapa!)
   placeStarterBuilding(state, 'portao_real', gatePos.x, gatePos.y);
   placeStarterBuilding(state, 'cemiterio', graveyardPos.x, graveyardPos.y);
 
-  // Starter small scenic pond in west-south meadow (ready for a Cais de Barcos!)
-  for (const [wx, wy] of [
-    [19, 25],
-    [20, 25],
-    [19, 26],
-    [20, 26],
-  ]) {
+  // Starter small scenic pond randomized on left OR right front corner of inicio!
+  const pondOnLeft = Math.random() < 0.5;
+  const pondCoords: Array<[number, number]> = pondOnLeft
+    ? [
+        [13, 44],
+        [14, 44],
+        [13, 45],
+        [14, 45],
+      ]
+    : [
+        [21, 44],
+        [22, 44],
+        [21, 45],
+        [22, 45],
+      ];
+  for (const [wx, wy] of pondCoords) {
     state.tiles[wy][wx].terrain = 'water';
     state.tiles[wy][wx].flowerVariant = 0;
   }
 
   if (diff.minimalStart) {
     // Hardcore: ONLY a gold mine and a wood grove (bosque)!
-    placeStarterBuilding(state, 'mina_ouro', 21, 23);
-    placeStarterBuilding(state, 'bosque', 28, 23);
+    placeStarterBuilding(state, 'mina_ouro', 16, 42);
+    placeStarterBuilding(state, 'bosque', 22, 42);
   } else {
-    // Campground zone (southeast)
-    placeStarterBuilding(state, 'fogueira', 26, 26);
-    placeStarterBuilding(state, 'tenda', 27, 25);
-    placeStarterBuilding(state, 'tenda', 27, 27);
+    // Campground zone (east side near entrance)
+    placeStarterBuilding(state, 'fogueira', 20, 44);
+    placeStarterBuilding(state, 'tenda', 19, 44);
+    placeStarterBuilding(state, 'tenda', 20, 42);
 
-    // Market & training (center)
-    placeStarterBuilding(state, 'loja_pocoes', 21, 25);
-    placeStarterBuilding(state, 'arena_combate', 25, 22);
-    placeStarterBuilding(state, 'biblioteca_magia', 21, 22);
+    // Market & training
+    placeStarterBuilding(state, 'loja_pocoes', 16, 44);
+    placeStarterBuilding(state, 'arena_combate', 19, 40);
+    placeStarterBuilding(state, 'biblioteca_magia', 16, 40);
 
-    // Temple of Solaris (west-north)
-    placeStarterBuilding(state, 'templo_solaris', 20, 23);
+    // Temple of Solaris
+    placeStarterBuilding(state, 'templo_solaris', 14, 40);
 
-    // First dungeon: Cripta dos Goblins (north road!)
-    placeStarterBuilding(state, 'masmorra_goblins', 23, 19);
+    // First dungeon: Cripta dos Goblins (north road of starting edge plot!)
+    placeStarterBuilding(state, 'masmorra_goblins', 17, 37);
 
-    // Starter wood-gathering grove (bosque) on the east edge
-    placeStarterBuilding(state, 'bosque', 28, 23);
+    // Starter wood-gathering grove (bosque) on the east side
+    placeStarterBuilding(state, 'bosque', 22, 42);
   }
 
-  // Scenery & natural obstacles (pedras e buracos bloqueiam passagem terrestre!)
-  placeStarterBuilding(state, 'carvalho', 19, 27);
-  placeStarterBuilding(state, 'carvalho', 28, 20);
-  placeStarterBuilding(state, 'pedra_grande', 28, 27);
-  placeStarterBuilding(state, 'buraco', 18, 28);
-  placeStarterBuilding(state, 'cipreste', 18, 22);
-  placeStarterBuilding(state, 'cipreste', 22, 19);
-  placeStarterBuilding(state, 'cipreste', 24, 19);
-  placeStarterBuilding(state, 'lanterna', 22, 27);
-  placeStarterBuilding(state, 'lanterna', 24, 24);
-  placeStarterBuilding(state, 'lanterna', 22, 21);
-  placeStarterBuilding(state, 'poco', 24, 25);
+  // Starter lanterns & well
+  placeStarterBuilding(state, 'lanterna', 17, 46);
+  placeStarterBuilding(state, 'lanterna', 19, 41);
+  placeStarterBuilding(state, 'lanterna', 16, 38);
+  placeStarterBuilding(state, 'poco', 17, 44);
 
-  // Natural Desert & Oasis zone in outer SE/S territories + small dune edge near starting border
+  // Connected chasm/pit helper: grows a random-walk cluster of adjacent `buraco` tiles!
+  const spawnPitCluster = (startX: number, startY: number, length: number, allowUnlocked: boolean) => {
+    let cx = startX;
+    let cy = startY;
+    const dirs = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    for (let step = 0; step < length; step++) {
+      const tile = state.tiles[cy]?.[cx];
+      if (
+        tile &&
+        (allowUnlocked || !tile.unlocked) &&
+        tile.terrain !== 'water' &&
+        !tile.hasPath &&
+        !tile.buildingId &&
+        !(cx === gatePos.x && cy === gatePos.y)
+      ) {
+        placeStarterBuilding(state, 'buraco', cx, cy);
+      }
+      const shuffled = [...dirs].sort(() => Math.random() - 0.5);
+      let moved = false;
+      for (const [dx, dy] of shuffled) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        const nt = state.tiles[ny]?.[nx];
+        if (
+          nt &&
+          nx >= 1 &&
+          nx < GRID_SIZE - 1 &&
+          ny >= 1 &&
+          ny < GRID_SIZE - 1 &&
+          (allowUnlocked || !nt.unlocked) &&
+          nt.terrain !== 'water' &&
+          !nt.hasPath &&
+          !nt.buildingId
+        ) {
+          cx = nx;
+          cy = ny;
+          moved = true;
+          break;
+        }
+      }
+      if (!moved) break;
+    }
+  };
+
+  // Small randomized starter scenery & a visible connected 2-3 tile buraco cluster near the opposite front corner
+  if (pondOnLeft) {
+    spawnPitCluster(22, 46, 2 + (Math.random() < 0.5 ? 1 : 0), true);
+  } else {
+    spawnPitCluster(13, 46, 2 + (Math.random() < 0.5 ? 1 : 0), true);
+  }
+  const starterBorderSpots: Array<[number, number]> = [
+    [12, 36], [12, 37], [12, 40], [12, 41], [12, 42], [12, 45], [12, 46],
+    [23, 36], [23, 37], [23, 38], [23, 40], [23, 41], [23, 44], [23, 45],
+    [14, 36], [15, 36], [16, 36], [20, 36], [21, 36], [22, 36],
+  ];
+  for (const [sx, sy] of starterBorderSpots) {
+    if (Math.random() < 0.42) {
+      const pickDecor = Math.random() < 0.48 ? 'carvalho' : Math.random() < 0.8 ? 'cipreste' : 'pedra_grande';
+      placeStarterBuilding(state, pickDecor, sx, sy);
+    }
+  }
+
+  // Randomized Desert & Oasis biome in one of the far corners away from inicio (NO, NE, or SE)
+  const desertCorner = pick([
+    { cx: 40, cy: 38, ox: 39, oy: 37 }, // SE
+    { cx: 40, cy: 9, ox: 39, oy: 8 },   // NE
+    { cx: 8, cy: 9, ox: 9, oy: 8 },     // NW
+  ]);
+  const desertRx = 9 + Math.random() * 4;
+  const desertRy = 9 + Math.random() * 4;
+  const desertPhase = Math.random() * Math.PI * 2;
   for (let y = 0; y < GRID_SIZE; y++) {
     for (let x = 0; x < GRID_SIZE; x++) {
       const t = state.tiles[y][x];
-      if (t.terrain === 'water' || t.hasPath || t.buildingId) continue;
-      // Big desert expanse covering southern-east sectors (x >= 31, y >= 28)
-      const distDesert = Math.hypot((x - 41) / 11, (y - 39) / 11);
-      if (distDesert + Math.sin(x * 0.4 + y * 0.3) * 0.12 < 1.05) {
+      if (t.unlocked || t.terrain === 'water' || t.hasPath || t.buildingId) continue;
+      const distDesert = Math.hypot((x - desertCorner.cx) / desertRx, (y - desertCorner.cy) / desertRy);
+      if (distDesert + Math.sin(x * 0.4 + y * 0.3 + desertPhase) * 0.16 < 1.02) {
         t.terrain = 'sand';
         t.flowerVariant = Math.random() < 0.25 ? 1 : 0;
-        // Tiny natural oasis pond inside the desert expanse
-        if (Math.hypot(x - 39, y - 38) < 2.2) {
+        if (Math.hypot(x - desertCorner.ox, y - desertCorner.oy) < 2.2) {
           t.terrain = 'water';
           t.flowerVariant = 0;
         }
       }
     }
+  }
+
+  // Generate 14-20 connected random chasm/pit (`buraco`) clusters across locked territories
+  const pitClusters = 14 + Math.floor(Math.random() * 7);
+  for (let i = 0; i < pitClusters; i++) {
+    const px = 2 + Math.floor(Math.random() * (GRID_SIZE - 4));
+    const py = 2 + Math.floor(Math.random() * (GRID_SIZE - 4));
+    const t = state.tiles[py]?.[px];
+    if (!t || t.unlocked || t.terrain === 'water' || t.buildingId) continue;
+    spawnPitCluster(px, py, 2 + Math.floor(Math.random() * 5), false);
   }
 
   // Organic randomized wild groves & desert flora across locked expansion plots
@@ -1310,23 +1444,23 @@ export function createInitialGameState(difficulty: Difficulty = 'normal'): GameS
   for (let y = 1; y < GRID_SIZE - 1; y++) {
     for (let x = 1; x < GRID_SIZE - 1; x++) {
       const t = state.tiles[y][x];
-      if (!t.unlocked && t.terrain !== 'water' && !t.buildingId && x !== 23) {
+      if (!t.unlocked && t.terrain !== 'water' && !t.buildingId) {
         if (t.terrain === 'sand') {
           const nearWater = hasAdjacentWater(state, x, y);
           if (nearWater && Math.random() < 0.45) {
             placeStarterBuilding(state, 'palmeira', x, y);
-          } else if (Math.random() < 0.055) {
+          } else if (Math.random() < 0.06) {
             placeStarterBuilding(state, Math.random() < 0.78 ? 'cacto' : 'obelisco_deserto', x, y);
           }
         } else {
           const grove =
-            Math.sin(x * 0.27 + seedA) * Math.cos(y * 0.23 + seedB) +
+            Math.sin(x * 0.25 + seedA) * Math.cos(y * 0.22 + seedB) +
             Math.sin((x + y) * 0.14 + seedB) * 0.55;
-          const density = grove > 0.32 ? 0.30 : grove > -0.15 ? 0.08 : 0.025;
+          const density = grove > 0.30 ? 0.30 : grove > -0.15 ? 0.085 : 0.025;
           if (Math.random() < density) {
             placeStarterBuilding(state, Math.random() < 0.60 ? 'carvalho' : 'cipreste', x, y);
-          } else if (Math.random() < 0.026) {
-            placeStarterBuilding(state, Math.random() < 0.65 ? 'pedra_grande' : 'buraco', x, y);
+          } else if (Math.random() < 0.024) {
+            placeStarterBuilding(state, 'pedra_grande', x, y);
           }
         }
       }
@@ -1335,44 +1469,44 @@ export function createInitialGameState(difficulty: Difficulty = 'normal'): GameS
 
   // Starter roaming monsters (hardcore begins in immediate chaos!)
   if (difficulty === 'hardcore') {
-    state.monsters.push(createMonsterUnit('goblin', 27, 21, true));
-    state.monsters.push(createMonsterUnit('lobo', 20, 21, true));
+    state.monsters.push(createMonsterUnit('goblin', 21, 38, true));
+    state.monsters.push(createMonsterUnit('lobo', 15, 38, true));
   } else {
-    const starterSlime = createMonsterUnit('slime', 28, 22, false);
+    const starterSlime = createMonsterUnit('slime', 21, 40, false);
     state.monsters.push(starterSlime);
   }
 
-  // Starter wild animals (rabbits, elk, and pond fish)
-  spawnWildAnimalAt(state, 'coelho', 28, 24);
-  spawnWildAnimalAt(state, 'coelho', 27, 22);
-  spawnWildAnimalAt(state, 'alce', 29, 25);
-  spawnWildAnimalAt(state, 'peixe', 19, 25);
-  spawnWildAnimalAt(state, 'peixe', 20, 26);
+  // Starter wild animals (rabbits, elk, and pond fish inside inicio!)
+  spawnWildAnimalAt(state, 'coelho', 22, 39);
+  spawnWildAnimalAt(state, 'coelho', 15, 41);
+  spawnWildAnimalAt(state, 'alce', 21, 37);
+  spawnWildAnimalAt(state, 'peixe', pondCoords[0][0], pondCoords[0][1]);
+  spawnWildAnimalAt(state, 'peixe', pondCoords[3][0], pondCoords[3][1]);
 
-  // Spawn initial bustling cast
+  // Spawn initial bustling cast inside inicio
   const starterParty = createParty(state, false);
   const campFire = state.buildings.find((b) => b.defId === 'fogueira');
   starterParty.campBuildingId = campFire?.id || null;
 
   if (diff.minimalStart) {
     // Lean crew that immediately works the gold mine & bosque while surviving chaos
-    const h1 = createVisitor(state, 'Aventureiro', starterParty.id, 'Guerreiro', { x: 24, y: 24 });
-    const h2 = createVisitor(state, 'Aventureiro', starterParty.id, 'Atirador', { x: 25, y: 23 });
+    const h1 = createVisitor(state, 'Aventureiro', starterParty.id, 'Guerreiro', { x: 18, y: 43 });
+    const h2 = createVisitor(state, 'Aventureiro', starterParty.id, 'Atirador', { x: 19, y: 43 });
     starterParty.memberIds = [h1.id, h2.id];
-    const w1 = createVisitor(state, 'Aprendiz', null, 'Sem Classe', { x: 22, y: 23 });
-    const w2 = createVisitor(state, 'Aprendiz', null, 'Sem Classe', { x: 27, y: 23 });
+    const w1 = createVisitor(state, 'Aprendiz', null, 'Sem Classe', { x: 17, y: 42 });
+    const w2 = createVisitor(state, 'Aprendiz', null, 'Sem Classe', { x: 21, y: 42 });
     state.visitors.push(h1, h2, w1, w2);
   } else {
-    const p1 = createVisitor(state, 'Aventureiro', starterParty.id, 'Guerreiro', { x: 25, y: 24 });
-    const p2 = createVisitor(state, 'Aventureiro', starterParty.id, 'Mago', { x: 24, y: 24 });
-    const p3 = createVisitor(state, 'Aventureiro', starterParty.id, 'Sacerdote', { x: 26, y: 25 });
+    const p1 = createVisitor(state, 'Aventureiro', starterParty.id, 'Guerreiro', { x: 18, y: 43 });
+    const p2 = createVisitor(state, 'Aventureiro', starterParty.id, 'Mago', { x: 17, y: 43 });
+    const p3 = createVisitor(state, 'Aventureiro', starterParty.id, 'Sacerdote', { x: 19, y: 43 });
     starterParty.memberIds = [p1.id, p2.id, p3.id];
     state.visitors.push(p1, p2, p3);
 
-    const a1 = createVisitor(state, 'Aprendiz', null, 'Sem Classe', { x: 23, y: 27 });
-    const a2 = createVisitor(state, 'Aprendiz', null, 'Sem Classe', { x: 22, y: 25 });
-    const s1 = createVisitor(state, 'Aventureiro', null, 'Atirador', { x: 23, y: 22 });
-    const s2 = createVisitor(state, 'Aventureiro', null, 'Ladrão', { x: 21, y: 24 });
+    const a1 = createVisitor(state, 'Aprendiz', null, 'Sem Classe', { x: 18, y: 45 });
+    const a2 = createVisitor(state, 'Aprendiz', null, 'Sem Classe', { x: 15, y: 43 });
+    const s1 = createVisitor(state, 'Aventureiro', null, 'Atirador', { x: 18, y: 39 });
+    const s2 = createVisitor(state, 'Aventureiro', null, 'Ladrão', { x: 16, y: 39 });
     state.visitors.push(a1, a2, s1, s2);
   }
 
