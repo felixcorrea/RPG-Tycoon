@@ -1,4 +1,4 @@
-import { BUILDINGS, FLOOR_THEME_MAP, GRID_SIZE, MONSTER_DEFS, TILE_H, TILE_W } from './catalog';
+import { BUILDINGS, FLOOR_THEME_MAP, GRID_SIZE, MONSTER_DEFS, PATH_THEME_MAP, TILE_H, TILE_W } from './catalog';
 import {
   canMoveBuildingTo,
   canMoveVisitorTo,
@@ -26,6 +26,7 @@ import {
   MonsterKind,
   MonsterSpawnConfig,
   MonsterUnit,
+  PathThemeId,
   SelectedEntity,
   ToolMode,
   Visitor,
@@ -45,6 +46,7 @@ export interface RenderContextOptions {
   selectedBuildId: string | null;
   selectedMonsterKind: MonsterKind | null;
   selectedFloor?: FloorThemeId;
+  selectedPath?: PathThemeId;
   monsterSpawnConfig?: MonsterSpawnConfig;
   selectedEntity: SelectedEntity;
   hoverTile: { x: number; y: number } | null;
@@ -889,7 +891,7 @@ export function renderWorld(
       if (tile.isBridge) {
         kind = 'bridge';
       } else if (tile.hasPath) {
-        kind = 'path';
+        kind = tile.pathStyle && tile.pathStyle !== 'stone' ? `path_${tile.pathStyle}` : 'path';
       } else if (tile.terrain === 'water') {
         kind = `water_${(waterFrame + x + y) % 2}`;
       } else if (
@@ -1063,8 +1065,9 @@ export function renderWorld(
       drawSprite(ctx, getBuildingSprite(opts.selectedBuildId), sx, sy, PIXEL_SCALE);
       ctx.restore();
     } else if (opts.tool === 'path') {
-      ctx.fillStyle = 'rgba(232, 210, 152, 0.35)';
-      ctx.strokeStyle = '#e8d298';
+      const pt = PATH_THEME_MAP[opts.selectedPath || 'stone'] || PATH_THEME_MAP.stone;
+      ctx.fillStyle = pt.previewFill;
+      ctx.strokeStyle = pt.previewStroke;
       ctx.fill();
       ctx.lineWidth = 2;
       ctx.stroke();

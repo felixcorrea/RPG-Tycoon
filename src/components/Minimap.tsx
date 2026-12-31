@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Map as MapIcon, Minimize2 } from 'lucide-react';
-import { BUILDINGS, FACTIONS, GRID_SIZE } from '../game/catalog';
+import { BUILDINGS, FACTIONS, GRID_SIZE, PATH_THEME_MAP } from '../game/catalog';
 import { GameState } from '../game/types';
 
 interface MinimapProps {
@@ -48,7 +48,9 @@ export const Minimap: React.FC<MinimapProps> = ({ gameState, onJumpToGrid }) => 
                 ? '#27213d'
                 : '#1f2b1c';
           } else if (t.hasPath || t.isBridge) {
-            ctx.fillStyle = '#b9a074';
+            ctx.fillStyle = t.isBridge
+              ? '#9c6c3b'
+              : (PATH_THEME_MAP[t.pathStyle || 'stone']?.minimap || '#b9a074');
           } else if (t.terrain === 'water') {
             ctx.fillStyle = '#3c8dc4';
           } else if (t.terrain === 'sand') {

@@ -23,6 +23,7 @@ import {
   MOUNT_NAMES,
   PARTY_TEMPLATES,
   PATH_COST,
+  PATH_THEME_MAP,
   PLAYABLE_CLASSES,
   RACES,
   RACE_SKIN_COLORS,
@@ -58,6 +59,7 @@ import {
   ParkRatingReport,
   ParkRules,
   Party,
+  PathThemeId,
   RatingFactor,
   SeasonId,
   WeatherId,
@@ -884,7 +886,7 @@ function spawnParticles(
   }
 }
 
-function buildInitialTiles(sectors: ExpansionSector[]): Tile[][] {
+export function buildInitialTiles(sectors: ExpansionSector[]): Tile[][] {
   const tiles: Tile[][] = [];
   // Fresh random seeds every single time a new game is created!
   const phaseA = Math.random() * Math.PI * 2;
@@ -960,7 +962,7 @@ function buildInitialTiles(sectors: ExpansionSector[]): Tile[][] {
   return tiles;
 }
 
-function placeStarterBuilding(state: GameState, defId: string, x: number, y: number): BuildingInstance | null {
+export function placeStarterBuilding(state: GameState, defId: string, x: number, y: number): BuildingInstance | null {
   const def = BUILDINGS[defId];
   if (!def) return null;
   const tile = state.tiles[y]?.[x];
@@ -1001,7 +1003,7 @@ function placeStarterBuilding(state: GameState, defId: string, x: number, y: num
   return inst;
 }
 
-function createVisitor(
+export function createVisitor(
   state: GameState,
   tier: AdventurerTier,
   partyId: string | null,
@@ -1143,7 +1145,7 @@ function createVisitor(
   return visitor;
 }
 
-function createParty(state: GameState, isLegendary: boolean): Party {
+export function createParty(state: GameState, isLegendary: boolean): Party {
   const existingNames = new Set(state.parties.map((p) => p.name));
   const pool = isLegendary ? LEGENDARY_PARTY_TEMPLATES : PARTY_TEMPLATES;
   const available = pool.filter((t) => !existingNames.has(t.name));
@@ -2470,7 +2472,7 @@ function isMonsterAppropriateForVisitor(v: Visitor, m: MonsterUnit): boolean {
 // =========================================================================
 // MONSTER STATS, PLACEMENT, UPGRADES & EVENTS
 // =========================================================================
-function createMonsterUnit(
+export function createMonsterUnit(
   kind: MonsterKind,
   x: number,
   y: number,
@@ -5242,7 +5244,7 @@ export function stepSimulation(state: GameState, rawDt: number) {
       for (const v of state.visitors) {
         if (v.alive) v.mood = clamp(v.mood - 6, 0, 100);
       }
-      if (state.resources.gold <= BANKRUPTCY_DEBT_THRESHOLD) {
+      if (!state.isTutorial && state.resources.gold <= BANKRUPTCY_DEBT_THRESHOLD) {
         state.gameOver = true;
         state.gameOverReason = 'bankruptcy';
         state.paused = true;
@@ -5310,7 +5312,7 @@ export function stepSimulation(state: GameState, rawDt: number) {
   }
 
   // Periodic Monster Event spawning (respects pause toggle; hardcore allows chaotic multi-wave attacks!)
-  if (!state.eventQueuePaused) {
+  if (!state.eventQueuePaused && !state.isTutorial) {
     state.nextEventTimer -= dt;
     if (state.nextEventTimer <= 0) {
       const activeEvents = state.monsters.filter((m) => m.isEvent).length;
@@ -5416,7 +5418,7 @@ export function stepSimulation(state: GameState, rawDt: number) {
   }
 
   // Escalating debt alerts & Game Over checks
-  if (state.mode === 'PLAYING') {
+  if (state.mode === 'PLAYING' && !state.isTutorial) {
     const aliveVisitors = state.visitors.filter((v) => v.alive);
     const prevDebtStage = state.debtAlertStage || 0;
     const newDebtStage = getDebtAlertStage(state.resources.gold);
@@ -5961,9 +5963,14 @@ export function stepSimulation(state: GameState, rawDt: number) {
 
 // === Player Build & Park Actions ===
 
-export function placePath(state: GameState, x: number, y: number): boolean {
+export function placePath(
+  state: GameState,
+  x: number,
+  y: number,
+  pathStyle: PathThemeId = 'stone'
+): boolean {
   const t = state.tiles[y]?.[x];
-  if (!t || !t.unlocked || t.hasPath || t.buildingId) return false;
+  if (!t || !t.unlocked || t.buildingId) return false;
   if (t.terrain === 'water') {
     if (t.isBridge) return false;
     const cost = { gold: PATH_COST.gold * 2, materials: PATH_COST.materials + 1, essence: 0 };
@@ -5975,10 +5982,24 @@ export function placePath(state: GameState, x: number, y: number): boolean {
     sound.build();
     return true;
   }
+  if (t.hasPath) {
+    const currentStyle: PathThemeId = t.pathStyle || 'stone';
+    if (currentStyle === pathStyle) return false;
+    const restyleCost = { gold: PATH_COST.gold, materials: 0, essence: 0 };
+    if (!canAfford(state.resources, restyleCost)) return false;
+    deductResources(state.resources, restyleCost);
+    const label = PATH_THEME_MAP[pathStyle]?.name || pathStyle;
+    if (restyleCost.gold > 0) recordGoldTx(state, -restyleCost.gold, 'build', `Caminho: ${label}`);
+    t.pathStyle = pathStyle;
+    sound.build();
+    return true;
+  }
   if (!canAfford(state.resources, PATH_COST)) return false;
   deductResources(state.resources, PATH_COST);
-  if (PATH_COST.gold > 0) recordGoldTx(state, -PATH_COST.gold, 'build', 'Caminho');
+  const label = PATH_THEME_MAP[pathStyle]?.name || pathStyle;
+  if (PATH_COST.gold > 0) recordGoldTx(state, -PATH_COST.gold, 'build', `Caminho: ${label}`);
   t.hasPath = true;
+  t.pathStyle = pathStyle;
   sound.build();
   return true;
 }
@@ -6407,6 +6428,8 @@ export function makeSnapshot(state: GameState): UISnapshot {
     closedRosterCount: Array.isArray(state.closedRoster) ? state.closedRoster.length : 0,
     unlockedBadges: Array.isArray(state.unlockedBadges) ? [...state.unlockedBadges] : [],
     tutorialDismissed: !!state.tutorialDismissed,
+    isTutorial: !!state.isTutorial,
+    tutorialId: state.tutorialId,
   };
 }
 
@@ -6592,7 +6615,42 @@ export function getSaveSlotsMeta(): SaveSlotMeta[] {
   });
 }
 
+export function isBuildingConnectedToGate(state: GameState, buildingId: string): boolean {
+  const target = state.buildings.find((b) => b.id === buildingId);
+  if (!target) return false;
+  const visited = new Uint8Array(GRID_SIZE * GRID_SIZE);
+  const queue: Array<[number, number]> = [[state.gatePos.x, state.gatePos.y]];
+  const idx = (x: number, y: number) => y * GRID_SIZE + x;
+  visited[idx(state.gatePos.x, state.gatePos.y)] = 1;
+  const dirs = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+  while (queue.length > 0) {
+    const [cx, cy] = queue.shift()!;
+    if (Math.abs(cx - target.x) + Math.abs(cy - target.y) === 1) {
+      return true;
+    }
+    for (const [dx, dy] of dirs) {
+      const nx = cx + dx;
+      const ny = cy + dy;
+      if (nx < 0 || ny < 0 || nx >= GRID_SIZE || ny >= GRID_SIZE) continue;
+      const ni = idx(nx, ny);
+      if (visited[ni]) continue;
+      const t = state.tiles[ny][nx];
+      if (!t.unlocked && !(nx === state.gatePos.x && ny === state.gatePos.y)) continue;
+      if (!isPathTile(t) && !(nx === state.gatePos.x && ny === state.gatePos.y)) continue;
+      visited[ni] = 1;
+      queue.push([nx, ny]);
+    }
+  }
+  return false;
+}
+
 export function saveGame(state: GameState, slot: 1 | 2 | 3 = 1): boolean {
+  if (state.isTutorial) return false;
   try {
     const clean = {
       ...state,

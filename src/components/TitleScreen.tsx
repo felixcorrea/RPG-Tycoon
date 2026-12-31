@@ -1,107 +1,62 @@
 import React, { useState } from 'react';
 import {
   ArrowLeft,
-  ArrowRight,
   BookOpen,
+  CheckCircle2,
   Coins,
-  Compass,
+  Heart,
+  Pickaxe,
   Play,
   RotateCcw,
-  Shield,
+  Route,
   Skull,
+  Smile,
   Sparkles,
   Swords,
   Trees,
 } from 'lucide-react';
 import { DIFFICULTIES } from '../game/catalog';
-import { Difficulty } from '../game/types';
+import { Difficulty, TutorialScenarioId } from '../game/types';
+import { TUTORIAL_SCENARIOS, TutorialScenarioDef } from '../game/tutorials';
 
 type TitleView = 'menu' | 'difficulty' | 'tutorial' | 'economy';
 
 interface TitleScreenProps {
   difficulty: Difficulty;
   hasSave: boolean;
+  completedTutorials: TutorialScenarioId[];
   onSelectDifficulty: (d: Difficulty) => void;
   onStartNew: () => void;
   onContinue: () => void;
+  onStartTutorial: (id: TutorialScenarioId) => void;
 }
 
-const TUTORIAL_STEPS = [
-  {
-    icon: Compass,
-    title: '1. Navegação e Controle da Câmera',
-    subtitle: 'Explore o vale em visão isométrica',
-    points: [
-      'Arraste o mapa com o mouse, um dedo (toque) ou use WASD / Setas para se mover.',
-      'Use a roda do mouse, pinça com dois dedos ou os botões + / − para ajustar o zoom.',
-      'Pressione Q / E (ou os botões laterais) para rotacionar o mapa.',
-      'Aperte Espaço para pausar ou retomar o tempo a qualquer momento.',
-    ],
-  },
-  {
-    icon: Trees,
-    title: '2. Construção, Água e Fusão (Merge)',
-    subtitle: 'Modele o parque e evolua estruturas',
-    points: [
-      'Use a barra inferior para erguer acampamentos, lojas, treinos, templos, masmorras e recursos.',
-      'Colocar duas construções idênticas lado a lado faz fusão automática (Nv.1 → Nv.4), mudando o visual e multiplicando atributos.',
-      'Para atravessar água, construa Pontes; para passeios de barco, construa o Cais de Barcos encostado na água.',
-      'Estruturas avançadas exigem reputação mínima do parque.',
-    ],
-  },
-  {
-    icon: Shield,
-    title: '3. Aventureiros, Atributos 3d6 e Necessidades',
-    subtitle: 'Cada herói vive de forma autônoma',
-    points: [
-      'Todo aventureiro tem atributos rolados em 3d6 (FOR, CON, DES, INT, CAR, SAB) e realiza testes de d20.',
-      'Clique em um herói para inspecionar seu retrato ampliado, necessidades (vida, energia, fome, humor) e suas rolagens de d20.',
-      'Eles caçam, pescam (com Vara de Pesca), assam carne em fogueiras, treinam atributos e podem até duelar conforme as regras do parque.',
-      'Você pode personalizar nome, título e cor da capa de cada aventureiro.',
-    ],
-  },
-  {
-    icon: Swords,
-    title: '4. Masmorras, Monstros e Aba Gerenciar',
-    subtitle: 'Desafios crescentes e controle financeiro',
-    points: [
-      'Clique em uma masmorra para adicionar andares, subir o nível do chefe, melhorar tesouros e armadilhas.',
-      'Na aba Masmorras, gerencie a fila de ameaças (pausar, reordenar, adicionar ou remover monstros).',
-      'Use o Raio Arcano (Essência + rolagem de d20) ao clicar em um invasor para enfraquecê-lo ou destruí-lo.',
-      'Acompanhe receitas, manutenção diária, salários e o Livro-Caixa auditável na aba Gerenciar.',
-    ],
-  },
-  {
-    icon: Shield,
-    title: '5. Dívida, Avisos de Falência e Game Over',
-    subtitle: 'Equilibre as contas antes de chegar a -10.000',
-    points: [
-      'Se o saldo ficar negativo, o parque entra em dívida e você receberá avisos e dicas de recuperação.',
-      'Os alertas se intensificam em -5.000 (alerta grave) e -8.000 (risco iminente de falência).',
-      'Game Over 1 (Falência): se a dívida atingir -10.000 de ouro, o parque encerra as atividades.',
-      'Game Over 2: se todos os aventureiros abandonarem o parque.',
-    ],
-  },
-];
+const TUTORIAL_ICONS: Record<TutorialScenarioDef['iconKey'], React.ReactNode> = {
+  coins: <Coins className="w-4 h-4" />,
+  pickaxe: <Pickaxe className="w-4 h-4" />,
+  route: <Route className="w-4 h-4" />,
+  smile: <Smile className="w-4 h-4" />,
+  heart: <Heart className="w-4 h-4" />,
+  swords: <Swords className="w-4 h-4" />,
+};
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   difficulty,
   hasSave,
+  completedTutorials,
   onSelectDifficulty,
   onStartNew,
   onContinue,
+  onStartTutorial,
 }) => {
   const [view, setView] = useState<TitleView>('menu');
-  const [tutIndex, setTutIndex] = useState(0);
   const difficulties: Difficulty[] = ['bebezinho', 'easy', 'normal', 'hard', 'hardcore'];
-  const currentStep = TUTORIAL_STEPS[tutIndex];
-  const StepIcon = currentStep.icon;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/50 backdrop-blur-[2px]">
       <div
         className={`wood-panel w-full p-4 sm:p-6 md:p-8 flex flex-col max-h-[94dvh] overflow-y-auto transition-all ${
-          view === 'difficulty' ? 'max-w-5xl' : 'max-w-2xl'
+          view === 'difficulty' ? 'max-w-5xl' : view === 'tutorial' ? 'max-w-4xl' : 'max-w-2xl'
         }`}
       >
         {/* Header / Brand */}
@@ -147,14 +102,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
                 <button
-                  onClick={() => {
-                    setTutIndex(0);
-                    setView('tutorial');
-                  }}
+                  onClick={() => setView('tutorial')}
                   className="flex items-center justify-center gap-2 px-4 py-2.5 bg-black/35 hover:bg-amber-900/40 border border-amber-500/30 text-[#f2e2be] font-medium text-xs md:text-sm transition-colors cursor-pointer"
                 >
                   <BookOpen className="w-4 h-4 text-amber-300 shrink-0" />
-                  <span>Tutorial</span>
+                  <span>Tutoriais Práticos</span>
                 </button>
 
                 <button
@@ -254,72 +206,84 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </div>
           )}
 
-          {/* === BRIEF TUTORIAL === */}
+          {/* === PLAYABLE MINI-TUTORIALS === */}
           {view === 'tutorial' && (
             <div className="space-y-4">
-              <div className="flex items-start gap-3 p-4 bg-black/35 border border-amber-500/25">
-                <div className="p-2.5 bg-amber-800/45 border border-amber-400/40 text-amber-200 shrink-0">
-                  <StepIcon className="w-5 h-5" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <h2 className="font-display text-base md:text-lg font-bold text-[#f7e6bd]">
-                    {currentStep.title}
-                  </h2>
-                  <p className="text-[11px] text-amber-300/90 mt-0.5">{currentStep.subtitle}</p>
-                  <ul className="mt-3 space-y-2 text-xs md:text-[13px] text-[#e8d9bc] leading-relaxed list-disc pl-4">
-                    {currentStep.points.map((pt, i) => (
-                      <li key={i}>{pt}</li>
-                    ))}
-                  </ul>
-                </div>
+              <div className="text-center">
+                <h2 className="font-display text-lg font-bold text-[#f7e6bd]">
+                  Tutoriais Práticos (Opcionais)
+                </h2>
+                <p className="text-xs text-[#cbb893] mt-0.5">
+                  Cada tutorial é uma pequena partida focada em um conceito. Não altera seu jogo salvo.
+                </p>
               </div>
 
-              <div className="flex items-center justify-center gap-2">
-                {TUTORIAL_STEPS.map((_, idx) => (
-                  <button
-                    key={idx}
-                    onClick={() => setTutIndex(idx)}
-                    aria-label={`Ir para passo ${idx + 1}`}
-                    className={`h-2 transition-all cursor-pointer ${
-                      idx === tutIndex ? 'w-7 bg-amber-400' : 'w-2 bg-amber-500/30 hover:bg-amber-500/60'
-                    }`}
-                  />
-                ))}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {TUTORIAL_SCENARIOS.map((tut) => {
+                  const done = completedTutorials.includes(tut.id);
+                  return (
+                    <button
+                      key={tut.id}
+                      onClick={() => onStartTutorial(tut.id)}
+                      className={`p-3 border text-left transition-colors cursor-pointer flex flex-col justify-between gap-2.5 ${
+                        done
+                          ? 'bg-emerald-950/35 border-emerald-500/45 hover:bg-emerald-900/40'
+                          : 'bg-black/35 border-amber-500/25 hover:bg-amber-900/35 hover:border-amber-400/60'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <div
+                              className={`p-1.5 border shrink-0 ${
+                                done
+                                  ? 'bg-emerald-800/45 border-emerald-400/45 text-emerald-200'
+                                  : 'bg-amber-800/45 border-amber-400/40 text-amber-200'
+                              }`}
+                            >
+                              {TUTORIAL_ICONS[tut.iconKey]}
+                            </div>
+                            <span className="font-display font-bold text-xs text-[#f8e9c6] leading-tight">
+                              {tut.order}. {tut.title}
+                            </span>
+                          </div>
+                          {done && (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                          )}
+                        </div>
+                        <p className="text-[11px] text-[#d9c7a3] leading-snug mt-2">
+                          {tut.summary}
+                        </p>
+                      </div>
+                      <div className="pt-2 border-t border-white/10 flex items-center justify-between text-[10.5px]">
+                        <span className="text-[#bca884]">
+                          {done ? 'Concluído' : `${tut.stepsCount} passos curtos`}
+                        </span>
+                        <span className="inline-flex items-center gap-1 font-bold text-amber-300">
+                          <Play className="w-3 h-3 fill-current" />
+                          {done ? 'Repetir' : 'Jogar'}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
 
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <button
-                  onClick={() => (tutIndex === 0 ? setView('menu') : setTutIndex((i) => i - 1))}
-                  className="flex items-center gap-1.5 px-4 py-2 bg-black/35 hover:bg-white/10 border border-amber-500/25 text-[#e6d5b3] text-xs md:text-sm cursor-pointer"
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                  {tutIndex === 0 ? 'Menu' : 'Anterior'}
-                </button>
-
+              <div className="flex flex-col-reverse sm:flex-row items-center justify-center gap-3 pt-1">
                 <button
                   onClick={() => setView('menu')}
-                  className="text-xs text-[#c7b494] hover:text-amber-200 underline cursor-pointer"
+                  className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-5 py-2 bg-black/35 hover:bg-white/10 border border-amber-500/25 text-[#e6d5b3] text-xs md:text-sm cursor-pointer"
                 >
+                  <ArrowLeft className="w-4 h-4" />
                   Voltar ao Menu
                 </button>
-
-                {tutIndex < TUTORIAL_STEPS.length - 1 ? (
-                  <button
-                    onClick={() => setTutIndex((i) => i + 1)}
-                    className="flex items-center gap-1.5 px-4 py-2 bg-amber-600 hover:bg-amber-500 text-[#1a130b] font-bold text-xs md:text-sm cursor-pointer"
-                  >
-                    Próximo
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => setView('difficulty')}
-                    className="flex items-center gap-1.5 px-4 py-2 bg-emerald-700 hover:bg-emerald-600 text-white font-semibold text-xs md:text-sm cursor-pointer"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                    Jogar Agora
-                  </button>
-                )}
+                <button
+                  onClick={() => setView('difficulty')}
+                  className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-2 bg-amber-600 hover:bg-amber-500 border border-amber-300/60 text-[#1a130b] font-bold text-xs md:text-sm cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  Pular e Jogar
+                </button>
               </div>
             </div>
           )}

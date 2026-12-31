@@ -185,6 +185,18 @@ export interface FloorThemeDef {
   cliffRim: string;
 }
 
+export type PathThemeId = 'stone' | 'wood' | 'dirt_road' | 'marble' | 'cobble_dark' | 'moss';
+
+export interface PathThemeDef {
+  id: PathThemeId;
+  name: string;
+  swatch: string;
+  accent: string;
+  previewFill: string;
+  previewStroke: string;
+  minimap: string;
+}
+
 export interface Resources {
   gold: number;
   materials: number;
@@ -289,6 +301,7 @@ export interface Tile {
   unlocked: boolean;
   sectorId: string;
   hasPath: boolean;
+  pathStyle?: PathThemeId;
   buildingId: string | null;
   flowerVariant: number;
   grassShade: number;
@@ -670,12 +683,41 @@ export interface GameState {
   parkClosed?: boolean;
   closedRoster?: Visitor[];
   tutorialDismissed?: boolean;
+  isTutorial?: boolean;
+  tutorialId?: TutorialScenarioId;
   lightningEffects?: LightningStrikeEffect[];
   startingGold?: number;
   goldTransactions?: GoldTransaction[];
   goldTotals?: Partial<Record<GoldTxCategory, number>>;
   gatePos: { x: number; y: number };
   graveyardPos: { x: number; y: number };
+}
+
+export type TutorialScenarioId =
+  | 'entrada_economia'
+  | 'recursos_trabalho'
+  | 'caminhos_expansao'
+  | 'satisfacao'
+  | 'ressurreicao'
+  | 'masmorras_monstros';
+
+export interface TutorialProgressFlags {
+  adjustedGateFee: boolean;
+  adjustedServiceFee: boolean;
+  placedPathsCount: number;
+  inspectedVisitor: boolean;
+  openedRatingModal: boolean;
+  openedFallenTab: boolean;
+  inspectedDungeon: boolean;
+  placedMonster: boolean;
+  castedLightning: boolean;
+  expandedSector: boolean;
+  resurrectedCount: number;
+  baselineGoldIncome: number;
+  baselineMonstersKilled: number;
+  baselineWorkVisits: number;
+  baselineBuildingIds: string[];
+  targetBuildingId?: string;
 }
 
 export type GoldTxCategory =
@@ -829,4 +871,6 @@ export interface UISnapshot {
   evacuatingCount: number;
   closedRosterCount: number;
   tutorialDismissed: boolean;
+  isTutorial?: boolean;
+  tutorialId?: TutorialScenarioId;
 }

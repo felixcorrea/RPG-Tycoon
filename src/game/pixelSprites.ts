@@ -294,7 +294,7 @@ export function getTerrainSprite(kind: string): PixelSprite {
       p.px(cx + 3, cy + 2, '#e36b89');
       p.px(cx - 5, cy - 1, '#ffe47a');
     }
-  } else if (kind === 'path') {
+  } else if (kind === 'path' || kind === 'path_stone') {
     p.isoDiamond(cx, cy, 17, 8.5, '#b8a682');
     // Warm mortar & individual flagstone pixels
     const stones: Array<[number, number, number, number, string]> = [
@@ -312,6 +312,84 @@ export function getTerrainSprite(kind: string): PixelSprite {
       p.rect(cx + sx, cy + sy + sh, sw, 1, '#8c7b5c');
       p.px(cx + sx, cy + sy, '#e3d6b8');
     }
+  } else if (kind === 'path_wood') {
+    p.isoDiamond(cx, cy, 17, 8.5, '#7a4e26');
+    p.isoDiamond(cx, cy, 15, 7.5, '#996838');
+    for (let i = -10; i <= 10; i += 3) {
+      p.line(cx + i, cy - 5, cx + i - 3, cy + 3, '#5c3919');
+    }
+    p.line(cx - 12, cy - 1, cx, cy - 6, '#bd8a55');
+    p.line(cx, cy - 6, cx + 12, cy - 1, '#bd8a55');
+    p.px(cx - 4, cy + 1, '#4a2c12');
+    p.px(cx + 4, cy - 1, '#4a2c12');
+    p.px(cx + 0, cy + 3, '#c99660');
+  } else if (kind === 'path_dirt_road') {
+    p.isoDiamond(cx, cy, 17, 8.5, '#997149');
+    p.line(cx - 9, cy - 1, cx + 1, cy - 4, '#b5895d');
+    p.line(cx - 5, cy + 3, cx + 7, cy + 0, '#785432');
+    p.px(cx - 6, cy + 1, '#bd9266');
+    p.px(cx + 2, cy - 2, '#69492a');
+    p.px(cx + 6, cy + 2, '#a89f91');
+    p.px(cx - 2, cy + 2, '#b0a596');
+    p.px(cx + 0, cy - 1, '#855f3b');
+  } else if (kind === 'path_marble') {
+    p.isoDiamond(cx, cy, 17, 8.5, '#c9c2b2');
+    const slabs: Array<[number, number, number, number, string]> = [
+      [-6, -3, 5, 3, '#eae5d8'],
+      [0, -4, 5, 3, '#e0dacb'],
+      [6, -2, 4, 3, '#ede8dc'],
+      [-8, 1, 5, 3, '#ded7c8'],
+      [-1, 0, 6, 3, '#f2ede2'],
+      [6, 1, 4, 3, '#e3ddd0'],
+      [-4, 3, 5, 2, '#d6cfbf'],
+      [2, 3, 4, 2, '#e8e2d3'],
+    ];
+    for (const [sx, sy, sw, sh, col] of slabs) {
+      p.rect(cx + sx, cy + sy, sw, sh, col);
+      p.rect(cx + sx, cy + sy + sh, sw, 1, '#99907d');
+      p.px(cx + sx, cy + sy, '#ffffff');
+    }
+    // Delicate gold inlay edge highlights
+    p.px(cx - 12, cy + 0, '#ebd07c');
+    p.px(cx + 12, cy + 0, '#ebd07c');
+    p.px(cx, cy - 6, '#ebd07c');
+    p.px(cx, cy + 6, '#ebd07c');
+  } else if (kind === 'path_cobble_dark') {
+    p.isoDiamond(cx, cy, 17, 8.5, '#3b3842');
+    const darkStones: Array<[number, number, number, number, string]> = [
+      [-6, -3, 5, 3, '#524e5c'],
+      [0, -4, 4, 3, '#4a4654'],
+      [5, -2, 5, 3, '#5a5566'],
+      [-9, 0, 5, 3, '#474350'],
+      [-2, 0, 6, 3, '#5d5869'],
+      [6, 1, 5, 3, '#4e4a57'],
+      [-5, 3, 5, 2, '#433f4a'],
+      [1, 3, 5, 3, '#54505e'],
+    ];
+    for (const [sx, sy, sw, sh, col] of darkStones) {
+      p.rect(cx + sx, cy + sy, sw, sh, col);
+      p.rect(cx + sx, cy + sy + sh, sw, 1, '#26242b');
+      p.px(cx + sx, cy + sy, '#7b758a');
+    }
+  } else if (kind === 'path_moss') {
+    p.isoDiamond(cx, cy, 17, 8.5, '#596e47');
+    const mossStones: Array<[number, number, number, number, string]> = [
+      [-6, -3, 5, 3, '#a8a28c'],
+      [1, -3, 4, 3, '#9c9681'],
+      [-8, 1, 4, 2, '#918d7a'],
+      [-1, 0, 6, 3, '#b5af98'],
+      [6, 0, 4, 3, '#9e9882'],
+      [-3, 3, 5, 2, '#8d8875'],
+      [3, 3, 4, 2, '#a39e88'],
+    ];
+    for (const [sx, sy, sw, sh, col] of mossStones) {
+      p.rect(cx + sx, cy + sy, sw, sh, col);
+      p.rect(cx + sx, cy + sy + sh, sw, 1, '#445435');
+      p.px(cx + sx, cy + sy, '#ccc7b4');
+    }
+    p.px(cx - 2, cy - 2, '#78a350');
+    p.px(cx + 5, cy - 1, '#85b359');
+    p.px(cx - 5, cy + 2, '#699145');
   } else if (kind === 'bridge') {
     p.isoDiamond(cx, cy, 17, 8.5, '#3b7c9e');
     // Wooden plank deck

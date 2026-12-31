@@ -21,7 +21,17 @@ import { ParkRatingModal } from './components/ParkRatingModal';
 import { SaveSlotsModal } from './components/SaveSlotsModal';
 import { TitleScreen } from './components/TitleScreen';
 import { TopBar } from './components/TopBar';
-import { formatGold, GRID_SIZE } from './game/catalog';
+import { TutorialOverlay } from './components/TutorialOverlay';
+import { BUILDINGS, formatGold, GRID_SIZE } from './game/catalog';
+import {
+  createInitialTutorialFlags,
+  createTutorialGameState,
+  evaluateTutorialSteps,
+  getNextTutorialId,
+  getTutorialDef,
+  loadCompletedTutorials,
+  markTutorialCompleted,
+} from './game/tutorials';
 import {
   addEventQueueItem,
   BANKRUPTCY_DEBT_THRESHOLD,
@@ -93,8 +103,11 @@ import {
   MonsterKind,
   MonsterSpawnConfig,
   ParkRules,
+  PathThemeId,
   SelectedEntity,
   ToolMode,
+  TutorialProgressFlags,
+  TutorialScenarioId,
   UISnapshot,
 } from './game/types';
 
@@ -136,6 +149,7 @@ export default function App() {
   const [selectedBuildId, setSelectedBuildId] = useState<string | null>(null);
   const [selectedMonsterKind, setSelectedMonsterKind] = useState<MonsterKind | null>(null);
   const [selectedFloor, setSelectedFloor] = useState<FloorThemeId>('sand');
+  const [selectedPath, setSelectedPath] = useState<PathThemeId>('stone');
   const [monsterSpawnConfig, setMonsterSpawnConfig] = useState<MonsterSpawnConfig>(
     DEFAULT_MONSTER_SPAWN_CONFIG
   );
@@ -147,6 +161,12 @@ export default function App() {
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [ratingModalOpen, setRatingModalOpen] = useState(false);
   const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [completedTutorials, setCompletedTutorials] = useState<TutorialScenarioId[]>(() =>
+    loadCompletedTutorials()
+  );
+  const tutorialFlagsRef = useRef<TutorialProgressFlags>(
+    createInitialTutorialFlags(stateRef.current)
+  );
   const [debtDismissedStage, setDebtDismissedStage] = useState(0);
   const [debtDontShowAgain, setDebtDontShowAgain] = useState(false);
   const [lightningToast, setLightningToast] = useState<LightningRollResult | null>(null);
@@ -163,6 +183,7 @@ export default function App() {
   const selectedBuildIdRef = useRef<string | null>(selectedBuildId);
   const selectedMonsterKindRef = useRef<MonsterKind | null>(selectedMonsterKind);
   const selectedFloorRef = useRef<FloorThemeId>(selectedFloor);
+  const selectedPathRef = useRef<PathThemeId>(selectedPath);
   const monsterSpawnConfigRef = useRef<MonsterSpawnConfig>(monsterSpawnConfig);
   const selectedEntityRef = useRef<SelectedEntity>(selectedEntity);
   const hoverTileRef = useRef<{ x: number; y: number } | null>(null);
@@ -209,6 +230,9 @@ export default function App() {
   useEffect(() => {
     selectedFloorRef.current = selectedFloor;
   }, [selectedFloor]);
+  useEffect(() => {
+    selectedPathRef.current = selectedPath;
+  }, [selectedPath]);
   useEffect(() => {
     monsterSpawnConfigRef.current = monsterSpawnConfig;
   }, [monsterSpawnConfig]);
@@ -299,6 +323,7 @@ export default function App() {
             selectedBuildId: selectedBuildIdRef.current,
             selectedMonsterKind: selectedMonsterKindRef.current,
             selectedFloor: selectedFloorRef.current,
+            selectedPath: selectedPathRef.current,
             monsterSpawnConfig: monsterSpawnConfigRef.current,
             selectedEntity: selectedEntityRef.current,
             hoverTile: hoverTileRef.current,
@@ -445,7 +470,8 @@ export default function App() {
     if (e.button === 0 && toolRef.current === 'path' && stateRef.current.mode === 'PLAYING') {
       const rect = canvas.getBoundingClientRect();
       const tile = screenToGrid(e.clientX, e.clientY, rect, cameraRef.current);
-      if (placePath(stateRef.current, tile.x, tile.y)) {
+      if (placePath(stateRef.current, tile.x, tile.y, selectedPathRef.current)) {
+        if (stateRef.current.isTutorial) tutorialFlagsRef.current.placedPathsCount += 1;
         syncSnapshot();
       }
     } else if (e.button === 0 && toolRef.current === 'water' && stateRef.current.mode === 'PLAYING') {
@@ -512,7 +538,8 @@ export default function App() {
     }
 
     if (drag.paintingPath && stateRef.current.mode === 'PLAYING') {
-      if (placePath(stateRef.current, pick.tile.x, pick.tile.y)) {
+      if (placePath(stateRef.current, pick.tile.x, pick.tile.y, selectedPathRef.current)) {
+        if (stateRef.current.isTutorial) tutorialFlagsRef.current.placedPathsCount += 1;
         syncSnapshot();
       }
       return;
@@ -590,6 +617,7 @@ export default function App() {
         monsterSpawnConfigRef.current
       );
       if (res.ok && res.monster) {
+        if (s.isTutorial) tutorialFlagsRef.current.placedMonster = true;
         setSelectedEntity({ type: 'monster', id: res.monster.id });
         syncSnapshot();
         saveGame(s);
@@ -623,7 +651,8 @@ export default function App() {
     }
 
     if (toolRef.current === 'path') {
-      if (placePath(s, x, y)) {
+      if (placePath(s, x, y, selectedPathRef.current)) {
+        if (s.isTutorial) tutorialFlagsRef.current.placedPathsCount += 1;
         syncSnapshot();
       }
       return;
@@ -700,9 +729,11 @@ export default function App() {
 
     // Always let players click and manage ANY element (mutually exclusive with ledger/category dock)
     if (pick.visitor) {
+      if (s.isTutorial) tutorialFlagsRef.current.inspectedVisitor = true;
       setActiveCategory(null);
       setLedgerOpen(false);
       setSelectedEntity({ type: 'visitor', id: pick.visitor.id });
+      if (s.isTutorial) syncSnapshot();
       return;
     }
 
@@ -714,9 +745,13 @@ export default function App() {
     }
 
     if (pick.building) {
+      if (s.isTutorial && BUILDINGS[pick.building.defId]?.category === 'dungeon') {
+        tutorialFlagsRef.current.inspectedDungeon = true;
+      }
       setActiveCategory(null);
       setLedgerOpen(false);
       setSelectedEntity({ type: 'building', id: pick.building.id });
+      if (s.isTutorial) syncSnapshot();
       return;
     }
 
@@ -759,6 +794,26 @@ export default function App() {
     setTutorialOpen(true);
     saveGame(fresh);
     setHasSave(true);
+    syncSnapshot();
+  };
+
+  const startTutorial = (id: TutorialScenarioId) => {
+    sound.unlock();
+    const { state: tutState, flags } = createTutorialGameState(id);
+    stateRef.current = tutState;
+    tutorialFlagsRef.current = flags;
+    cameraRef.current = createCenteredCamera(tutState);
+    setSelectedEntity(null);
+    setSelectedBuildId(null);
+    setSelectedMonsterKind(null);
+    setTool('inspect');
+    setActiveCategory(null);
+    setLedgerOpen(false);
+    setRatingModalOpen(false);
+    setSaveModalOpen(false);
+    setDebtDismissedStage(0);
+    setDebtDontShowAgain(false);
+    setTutorialOpen(false);
     syncSnapshot();
   };
 
@@ -829,6 +884,10 @@ export default function App() {
       } else {
         setLedgerTab(tab);
         setLedgerOpen(true);
+        if (stateRef.current.isTutorial && tab === 'fallen') {
+          tutorialFlagsRef.current.openedFallenTab = true;
+          syncSnapshot();
+        }
         setActiveCategory(null);
         setSelectedEntity(null);
       }
@@ -856,6 +915,13 @@ export default function App() {
     const b = stateRef.current.buildings.find((x) => x.id === buildingId);
     if (b) {
       b.fee = fee;
+      if (stateRef.current.isTutorial) {
+        if (b.defId === 'portao_real' && fee > 0) {
+          tutorialFlagsRef.current.adjustedGateFee = true;
+        } else if (b.defId !== 'portao_real') {
+          tutorialFlagsRef.current.adjustedServiceFee = true;
+        }
+      }
       syncSnapshot();
     }
   };
@@ -892,6 +958,9 @@ export default function App() {
   const handleExpandSector = (sectorId: string) => {
     const res = expandSector(stateRef.current, sectorId);
     if (res.ok) {
+      if (stateRef.current.isTutorial) {
+        tutorialFlagsRef.current.expandedSector = true;
+      }
       showToast('Fronteira expandida!');
       setSelectedEntity(null);
       syncSnapshot();
@@ -949,6 +1018,9 @@ export default function App() {
     if (!res.ok) {
       showToast(res.message || 'Não foi possível conjurar o Raio.');
       return;
+    }
+    if (stateRef.current.isTutorial) {
+      tutorialFlagsRef.current.castedLightning = true;
     }
     setLightningToast(res);
     if (lightningTimerRef.current) window.clearTimeout(lightningTimerRef.current);
@@ -1148,7 +1220,13 @@ export default function App() {
               onToggleLedger={handleToggleLedger}
               onRenamePark={handleRenamePark}
               onOpenSaveModal={() => setSaveModalOpen(true)}
-              onOpenRatingModal={() => setRatingModalOpen(true)}
+              onOpenRatingModal={() => {
+                if (stateRef.current.isTutorial) {
+                  tutorialFlagsRef.current.openedRatingModal = true;
+                  syncSnapshot();
+                }
+                setRatingModalOpen(true);
+              }}
               onToggleParkClosed={() => {
                 if (stateRef.current.parkClosed) {
                   reopenPark(stateRef.current);
@@ -1164,8 +1242,12 @@ export default function App() {
                 setAudioOpen(false);
                 setSaveModalOpen(false);
                 setRatingModalOpen(false);
-                saveGame(stateRef.current);
-                setHasSave(true);
+                if (!stateRef.current.isTutorial) {
+                  saveGame(stateRef.current);
+                  setHasSave(true);
+                } else {
+                  setHasSave(hasSavedGame());
+                }
                 stateRef.current.mode = 'TITLE';
                 syncSnapshot();
               }}
@@ -1223,7 +1305,7 @@ export default function App() {
                       </div>
                     )}
 
-                    {!stateRef.current.tutorialDismissed && (
+                    {!stateRef.current.tutorialDismissed && !stateRef.current.isTutorial && (
                       <button
                         onClick={() => setTutorialOpen((o) => !o)}
                         className="pointer-events-auto flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold bg-[#2c2115]/95 border border-[#c8a056] text-[#f5dfaf] hover:bg-[#3f2f1e] shadow-md cursor-pointer"
@@ -1387,6 +1469,34 @@ export default function App() {
                       </div>
                     </div>
                   )}
+                  {stateRef.current.isTutorial && stateRef.current.tutorialId && (() => {
+                    const tid = stateRef.current.tutorialId!;
+                    const tDef = getTutorialDef(tid);
+                    const steps = evaluateTutorialSteps(tid, stateRef.current, tutorialFlagsRef.current);
+                    const allDone = steps.every((st) => st.done);
+                    const nextId = getNextTutorialId(tid);
+                    if (allDone && !completedTutorials.includes(tid)) {
+                      const updated = markTutorialCompleted(tid);
+                      window.setTimeout(() => setCompletedTutorials(updated), 0);
+                    }
+                    return (
+                      <TutorialOverlay
+                        scenario={tDef}
+                        steps={steps}
+                        allDone={allDone}
+                        hasNext={!!nextId}
+                        onNextTutorial={() => nextId && startTutorial(nextId)}
+                        onExitToMenu={() => {
+                          setAudioOpen(false);
+                          setSaveModalOpen(false);
+                          setRatingModalOpen(false);
+                          setHasSave(hasSavedGame());
+                          stateRef.current.mode = 'TITLE';
+                          syncSnapshot();
+                        }}
+                      />
+                    );
+                  })()}
                 </div>
               );
             })()}
@@ -1535,6 +1645,7 @@ export default function App() {
             selectedBuildId={selectedBuildId}
             selectedMonsterKind={selectedMonsterKind}
             selectedFloor={selectedFloor}
+            selectedPath={selectedPath}
             monsterSpawnConfig={monsterSpawnConfig}
             onSelectTool={(t) => {
               setTool(t);
@@ -1574,6 +1685,14 @@ export default function App() {
               setSelectedEntity(null);
               setLedgerOpen(false);
               setTool('floor');
+            }}
+            onSelectPath={(pathStyle) => {
+              setSelectedPath(pathStyle);
+              setSelectedBuildId(null);
+              setSelectedMonsterKind(null);
+              setSelectedEntity(null);
+              setLedgerOpen(false);
+              setTool('path');
             }}
             onChangeMonsterSpawnConfig={setMonsterSpawnConfig}
           />
@@ -1830,9 +1949,11 @@ export default function App() {
         <TitleScreen
           difficulty={difficultyChoice}
           hasSave={hasSave}
+          completedTutorials={completedTutorials}
           onSelectDifficulty={setDifficultyChoice}
           onStartNew={startNewGame}
           onContinue={continueGame}
+          onStartTutorial={startTutorial}
         />
       )}
     </div>
