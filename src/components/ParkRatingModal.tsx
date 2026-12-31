@@ -36,11 +36,11 @@ export const ParkRatingModal: React.FC<ParkRatingModalProps> = ({
 
   return (
     <div
-      className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-4"
       onClick={onClose}
     >
       <div
-        className="wood-panel w-full max-w-[520px] max-h-[88vh] overflow-y-auto p-4 border-2 border-amber-500/60 text-[#f3e3c3] shadow-2xl space-y-3"
+        className="wood-panel w-full max-w-[520px] max-h-[90dvh] overflow-y-auto p-3.5 sm:p-4 border-2 border-amber-500/60 text-[#f3e3c3] shadow-2xl space-y-3"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

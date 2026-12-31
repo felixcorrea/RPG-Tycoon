@@ -3,6 +3,7 @@ import {
   Church,
   Droplets,
   Footprints,
+  Layers,
   Lock,
   Map,
   MousePointer2,
@@ -11,7 +12,6 @@ import {
   Shield,
   Skull,
   Store,
-  Sun,
   Swords,
   Tent,
   Trash2,
@@ -22,9 +22,10 @@ import {
   BUILDABLE_BY_CATEGORY,
   BUILDINGS,
   BUILDING_CATEGORY_LABELS,
+  FLOOR_COST,
+  FLOOR_THEME_DEFS,
   MONSTER_DEFS,
   PATH_COST,
-  SAND_COST,
   WATER_COST,
   formatGold,
 } from '../game/catalog';
@@ -38,6 +39,7 @@ import {
 } from '../game/engine';
 import {
   BuildingCategory,
+  FloorThemeId,
   GameState,
   MonsterKind,
   MonsterSpawnConfig,
@@ -45,7 +47,7 @@ import {
 } from '../game/types';
 import { BuildingSpriteThumb, MonsterSpriteThumb } from './SpriteThumb';
 
-export type DockCategory = BuildingCategory | 'monster';
+export type DockCategory = BuildingCategory | 'monster' | 'floor';
 
 interface BottomDockProps {
   gameState: GameState;
@@ -53,11 +55,13 @@ interface BottomDockProps {
   activeCategory: DockCategory | null;
   selectedBuildId: string | null;
   selectedMonsterKind: MonsterKind | null;
+  selectedFloor: FloorThemeId;
   monsterSpawnConfig: MonsterSpawnConfig;
   onSelectTool: (t: ToolMode) => void;
   onSelectCategory: (cat: DockCategory | null) => void;
   onSelectBuild: (defId: string) => void;
   onSelectMonster: (kind: MonsterKind) => void;
+  onSelectFloor: (floor: FloorThemeId) => void;
   onChangeMonsterSpawnConfig: (cfg: MonsterSpawnConfig) => void;
 }
 
@@ -77,11 +81,13 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   activeCategory,
   selectedBuildId,
   selectedMonsterKind,
+  selectedFloor,
   monsterSpawnConfig,
   onSelectTool,
   onSelectCategory,
   onSelectBuild,
   onSelectMonster,
+  onSelectFloor,
   onChangeMonsterSpawnConfig,
 }) => {
   const categories: BuildingCategory[] = ['camp', 'shop', 'training', 'temple', 'dungeon', 'resource', 'decor'];
@@ -105,10 +111,10 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   ];
 
   return (
-    <div className="pointer-events-none fixed bottom-2 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 w-full max-w-[98vw] px-2">
+    <div className="pointer-events-none fixed bottom-0 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1 sm:gap-1.5 w-full max-w-[100vw] px-1.5 sm:px-2 pb-safe mb-1.5 sm:mb-2">
       {/* Category lateral/drawer popover panel with explicit X close button */}
-      {activeCategory && activeCategory !== 'monster' && (
-        <div className="pointer-events-auto wood-panel w-full max-w-[1180px] flex flex-col gap-1.5 px-3 py-2">
+      {activeCategory && activeCategory !== 'monster' && activeCategory !== 'floor' && (
+        <div className="pointer-events-auto wood-panel w-full max-w-[1180px] max-h-[44dvh] sm:max-h-[48dvh] overflow-y-auto flex flex-col gap-1.5 px-2.5 sm:px-3 py-2">
           <div className="flex items-center justify-between border-b border-amber-500/20 pb-1">
             <span className="font-display text-xs font-bold tracking-wide text-[#f4d996] uppercase flex items-center gap-1.5">
               {CAT_ICONS[activeCategory]}
@@ -118,7 +124,8 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               type="button"
               onClick={() => onSelectCategory(null)}
               title="Fechar menu (Esc)"
-              className="p-1 text-[#d4bfa0] hover:text-white hover:bg-white/10 cursor-pointer"
+              aria-label="Fechar menu"
+              className="p-1.5 min-w-[34px] min-h-[34px] flex items-center justify-center text-[#d4bfa0] hover:text-white hover:bg-white/10 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -203,9 +210,9 @@ export const BottomDock: React.FC<BottomDockProps> = ({
 
       {/* Monsters popover panel with explicit X close button */}
       {activeCategory === 'monster' && (
-        <div className="pointer-events-auto wood-panel w-full max-w-[1180px] px-3 py-2 flex flex-col gap-2">
+        <div className="pointer-events-auto wood-panel w-full max-w-[1180px] max-h-[46dvh] sm:max-h-[52dvh] overflow-y-auto px-2.5 sm:px-3 py-2 flex flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-amber-500/20 text-[10.5px] text-[#e6d5b3]">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
               <span className="font-semibold text-rose-200 uppercase tracking-wide">
                 Força na chegada:
               </span>
@@ -252,7 +259,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                       type="button"
                       onClick={() => updateVal(field.value - 1)}
                       disabled={field.value <= field.min}
-                      className="px-1.5 py-0.5 text-[#f0d8a8] hover:bg-rose-800/70 disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer"
+                      className="px-2.5 sm:px-1.5 py-1 sm:py-0.5 text-[#f0d8a8] hover:bg-rose-800/70 disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer"
                       aria-label={`Diminuir ${field.label}`}
                     >
                       −
@@ -270,12 +277,12 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                         }
                         updateVal(parseInt(raw, 10));
                       }}
-                      className="w-11 px-1 py-0.5 text-center bg-black/50 text-white font-mono-num focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                      className="w-11 px-1 py-1 sm:py-0.5 text-center bg-black/50 text-white font-mono-num focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                     />
                     <button
                       type="button"
                       onClick={() => updateVal(field.value + 1)}
-                      className="px-1.5 py-0.5 text-[#f0d8a8] hover:bg-rose-800/70 cursor-pointer"
+                      className="px-2.5 sm:px-1.5 py-1 sm:py-0.5 text-[#f0d8a8] hover:bg-rose-800/70 cursor-pointer"
                       aria-label={`Aumentar ${field.label}`}
                     >
                       +
@@ -284,7 +291,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                 </div>
               );
             })}
-            <span className="text-[10px] text-amber-300/85">
+            <span className="text-[10px] text-amber-300/85 hidden sm:inline">
               Sem limite · ouro investido vai p/ sobreviventes
             </span>
             </div>
@@ -292,7 +299,8 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               type="button"
               onClick={() => onSelectCategory(null)}
               title="Fechar menu (Esc)"
-              className="p-1 text-[#d4bfa0] hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+              aria-label="Fechar menu"
+              className="p-1.5 min-w-[34px] min-h-[34px] flex items-center justify-center text-[#d4bfa0] hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
@@ -371,15 +379,137 @@ export const BottomDock: React.FC<BottomDockProps> = ({
         </div>
       )}
 
-      {/* Main two-row responsive bottom toolbar (never clips at 1366x768, 1440x900, or mobile!) */}
-      <nav className="pointer-events-auto wood-panel px-2 py-1.5 flex flex-col gap-1 items-center max-w-[96vw]">
-        <div className="flex flex-wrap items-center justify-center gap-1">
+      {/* Themed Floors & Terrain Obstacles popover */}
+      {activeCategory === 'floor' && (
+        <div className="pointer-events-auto wood-panel w-full max-w-[1180px] max-h-[46dvh] sm:max-h-[50dvh] overflow-y-auto px-2.5 sm:px-3 py-2 flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2 border-b border-amber-500/20 pb-1">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 min-w-0">
+              <span className="font-display text-xs font-bold tracking-wide text-[#f4d996] uppercase flex items-center gap-1.5">
+                <Layers className="w-3.5 h-3.5" />
+                Pisos & Terreno
+              </span>
+              <span className="text-[10.5px] text-[#c7b79b]">
+                Todos os pisos têm as mesmas qualidades da grama (apenas temática visual).
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onSelectCategory(null)}
+              title="Fechar menu (Esc)"
+              aria-label="Fechar menu"
+              className="p-1.5 min-w-[34px] min-h-[34px] flex items-center justify-center text-[#d4bfa0] hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex items-stretch gap-2 overflow-x-auto pb-1">
+            {FLOOR_THEME_DEFS.map((f) => {
+              const isSelected = tool === 'floor' && selectedFloor === f.id;
+              const affordable = canAfford(gameState.resources, FLOOR_COST);
+              return (
+                <button
+                  key={f.id}
+                  onClick={() => onSelectFloor(f.id)}
+                  className={`flex flex-col justify-between text-left px-2.5 py-2 border transition-colors min-w-[140px] max-w-[162px] shrink-0 cursor-pointer ${
+                    isSelected
+                      ? 'bg-amber-800/75 border-amber-300 text-white'
+                      : affordable
+                      ? 'bg-black/30 border-amber-500/20 hover:bg-amber-900/35 hover:border-amber-400/50'
+                      : 'bg-black/30 border-rose-500/25 opacity-80'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <div
+                      className="w-9 h-9 shrink-0 border-2 shadow-inner"
+                      style={{
+                        backgroundColor: f.swatch,
+                        borderColor: f.accent,
+                        backgroundImage: `linear-gradient(135deg, ${f.accent}44 0%, transparent 55%, rgba(0,0,0,0.22) 100%)`,
+                      }}
+                    />
+                    <div className="min-w-0">
+                      <div className="font-semibold text-xs text-[#f6e8c8] truncate">{f.name}</div>
+                      <div className="text-[10px] text-emerald-300/90 font-medium">Piso temático</div>
+                    </div>
+                  </div>
+                  <div className="mt-1.5 pt-1 border-t border-amber-500/15 text-[10.5px] font-mono-num flex items-center justify-between">
+                    <span className={`inline-flex items-center gap-1 ${affordable ? 'text-[#f0cc75]' : 'text-rose-300'}`}>
+                      <GoldAmount value={FLOOR_COST.gold} iconClassName="w-3 h-3 text-amber-400" />
+                    </span>
+                    <span className="text-[9.5px] text-[#b9a88e]">p/ célula</span>
+                  </div>
+                </button>
+              );
+            })}
+
+            {/* Divider between thematic floors and terrain obstacles */}
+            <div className="w-px bg-amber-500/25 shrink-0 my-1" />
+
+            <button
+              onClick={() => onSelectTool('water')}
+              className={`flex flex-col justify-between text-left px-2.5 py-2 border transition-colors min-w-[152px] max-w-[172px] shrink-0 cursor-pointer ${
+                tool === 'water'
+                  ? 'bg-sky-800/80 border-sky-300 text-white'
+                  : 'bg-sky-950/35 border-sky-500/35 hover:bg-sky-900/45'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <div className="w-9 h-9 shrink-0 border-2 border-sky-300 bg-[#327da3] flex items-center justify-center">
+                  <Droplets className="w-4 h-4 text-sky-100" />
+                </div>
+                <div className="min-w-0">
+                  <div className="font-semibold text-xs text-sky-100 truncate">Água</div>
+                  <div className="text-[10px] text-sky-300">Obstáculo navegável</div>
+                </div>
+              </div>
+              <div className="mt-1.5 pt-1 border-t border-sky-400/20 text-[10px] flex items-center justify-between gap-1">
+                <span className="inline-flex items-center gap-1 font-mono-num text-[#f0cc75]">
+                  <GoldAmount value={WATER_COST.gold} iconClassName="w-3 h-3 text-amber-400" />
+                </span>
+                <span className="text-[9.5px] text-sky-200/85">Barco pelo porto</span>
+              </div>
+            </button>
+
+            <button
+              onClick={() => onSelectBuild('buraco')}
+              className={`flex flex-col justify-between text-left px-2.5 py-2 border transition-colors min-w-[152px] max-w-[172px] shrink-0 cursor-pointer ${
+                tool === 'build' && selectedBuildId === 'buraco'
+                  ? 'bg-stone-800/90 border-amber-300 text-white'
+                  : 'bg-black/45 border-stone-500/45 hover:bg-stone-900/70'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <div className="bg-black/45 border border-stone-500/40 p-0.5 shrink-0">
+                  <BuildingSpriteThumb defId="buraco" size={34} />
+                </div>
+                <div className="min-w-0">
+                  <div className="font-semibold text-xs text-[#f6e8c8] truncate">Buraco</div>
+                  <div className="text-[10px] text-amber-300">Obstáculo sólido</div>
+                </div>
+              </div>
+              <div className="mt-1.5 pt-1 border-t border-stone-500/25 text-[10px] flex items-center justify-between gap-1">
+                <span className="inline-flex items-center gap-1 font-mono-num text-[#f0cc75]">
+                  <GoldAmount value={BUILDINGS.buraco.cost.gold} iconClassName="w-3 h-3 text-amber-400" />
+                </span>
+                <span className="text-[9.5px] text-[#cbb998]">Sem barcos</span>
+              </div>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main two-row responsive bottom toolbar: strictly 2 horizontally scrollable rows on phones */}
+      <nav
+        aria-label="Barra de ferramentas do parque"
+        className="pointer-events-auto wood-panel px-1.5 sm:px-2 py-1 sm:py-1.5 flex flex-col gap-1 items-center w-full md:w-auto max-w-[100vw]"
+      >
+        <div className="flex flex-nowrap overflow-x-auto no-scrollbar items-center justify-start md:justify-center gap-1 w-full">
           <button
             onClick={() => {
               onSelectCategory(null);
               onSelectTool('inspect');
             }}
-            className={`flex items-center gap-1 px-2 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`flex items-center gap-1 px-2.5 sm:px-2 py-1.5 sm:py-1 min-h-[36px] sm:min-h-0 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               tool === 'inspect' && !activeCategory
                 ? 'bg-amber-700/85 text-white'
                 : 'text-[#e3d2b0] hover:bg-white/10'
@@ -395,7 +525,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               onSelectCategory(null);
               onSelectTool('move');
             }}
-            className={`flex items-center gap-1 px-2 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`flex items-center gap-1 px-2.5 sm:px-2 py-1.5 sm:py-1 min-h-[36px] sm:min-h-0 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               tool === 'move'
                 ? 'bg-sky-700/90 text-white'
                 : 'text-[#d8ecff] hover:bg-white/10'
@@ -411,7 +541,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               onSelectCategory(null);
               onSelectTool('path');
             }}
-            className={`flex items-center gap-1 px-2 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`flex items-center gap-1 px-2.5 sm:px-2 py-1.5 sm:py-1 min-h-[36px] sm:min-h-0 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               tool === 'path'
                 ? 'bg-amber-700/85 text-white'
                 : 'text-[#e3d2b0] hover:bg-white/10'
@@ -427,7 +557,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               onSelectCategory(null);
               onSelectTool('water');
             }}
-            className={`flex items-center gap-1 px-2 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`flex items-center gap-1 px-2.5 sm:px-2 py-1.5 sm:py-1 min-h-[36px] sm:min-h-0 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               tool === 'water'
                 ? 'bg-sky-700/85 text-white'
                 : 'text-[#e3d2b0] hover:bg-white/10'
@@ -439,19 +569,16 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           </button>
 
           <button
-            onClick={() => {
-              onSelectCategory(null);
-              onSelectTool('sand');
-            }}
-            className={`flex items-center gap-1 px-2 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              tool === 'sand'
+            onClick={() => onSelectCategory(activeCategory === 'floor' ? null : 'floor')}
+            className={`flex items-center gap-1 px-2.5 sm:px-2 py-1.5 sm:py-1 min-h-[36px] sm:min-h-0 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeCategory === 'floor' || tool === 'floor' || tool === 'sand'
                 ? 'bg-amber-600/90 text-white'
                 : 'text-[#f0d8a0] hover:bg-white/10'
             }`}
-            title={`Espalhar areia de deserto (${formatGold(SAND_COST.gold)} ouro)`}
+            title="Pintar pisos temáticos (Grama, Areia, Neve, Pântano, Terra, Vulcânico, Místico) e obstáculos"
           >
-            <Sun className="w-3.5 h-3.5" />
-            <span>Areia</span>
+            <Layers className="w-3.5 h-3.5" />
+            <span>Pisos</span>
           </button>
 
           <button
@@ -459,7 +586,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               onSelectCategory(null);
               onSelectTool('expand');
             }}
-            className={`flex items-center gap-1 px-2 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`flex items-center gap-1 px-2.5 sm:px-2 py-1.5 sm:py-1 min-h-[36px] sm:min-h-0 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               tool === 'expand'
                 ? 'bg-emerald-700/85 text-white'
                 : 'text-[#e3d2b0] hover:bg-white/10'
@@ -475,7 +602,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               onSelectCategory(null);
               onSelectTool('demolish');
             }}
-            className={`flex items-center gap-1 px-2 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`flex items-center gap-1 px-2.5 sm:px-2 py-1.5 sm:py-1 min-h-[36px] sm:min-h-0 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               tool === 'demolish'
                 ? 'bg-rose-800/85 text-white'
                 : 'text-[#e3d2b0] hover:bg-white/10'
@@ -489,14 +616,14 @@ export const BottomDock: React.FC<BottomDockProps> = ({
 
         <div className="w-full h-px bg-amber-500/20" />
 
-        <div className="flex flex-wrap items-center justify-center gap-1">
+        <div className="flex flex-nowrap overflow-x-auto no-scrollbar items-center justify-start md:justify-center gap-1 w-full">
           {categories.map((cat) => {
             const isOpen = activeCategory === cat;
             return (
               <button
                 key={cat}
                 onClick={() => onSelectCategory(isOpen ? null : cat)}
-                className={`flex items-center gap-1 px-2.5 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`flex items-center gap-1 px-2.5 py-1.5 sm:py-1 min-h-[36px] sm:min-h-0 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   isOpen
                     ? 'bg-amber-700/85 text-white'
                     : 'text-[#e3d2b0] hover:bg-white/10'
@@ -510,7 +637,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
 
           <button
             onClick={() => onSelectCategory(activeCategory === 'monster' ? null : 'monster')}
-            className={`flex items-center gap-1 px-2.5 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`flex items-center gap-1 px-2.5 py-1.5 sm:py-1 min-h-[36px] sm:min-h-0 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeCategory === 'monster'
                 ? 'bg-rose-800/85 text-white'
                 : 'text-[#f2c4bc] hover:bg-rose-900/35'

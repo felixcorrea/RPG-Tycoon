@@ -67,8 +67,8 @@ export const SaveSlotsModal: React.FC<SaveSlotsModalProps> = ({
   };
 
   return (
-    <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/65 px-4">
-      <div className="wood-panel w-full max-w-[460px] p-4 space-y-3 border-2 border-amber-500/50">
+    <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3 sm:p-4">
+      <div className="wood-panel w-full max-w-[460px] max-h-[90dvh] overflow-y-auto p-3.5 sm:p-4 space-y-3 border-2 border-amber-500/50">
         <div className="flex items-center justify-between border-b border-amber-500/25 pb-2">
           <h2 className="font-display text-lg font-bold text-[#f4d996] flex items-center gap-2">
             <Save className="w-5 h-5 text-emerald-300" />
@@ -86,9 +86,9 @@ export const SaveSlotsModal: React.FC<SaveSlotsModalProps> = ({
           {slots.map((meta) => (
             <div
               key={meta.slot}
-              className="p-2.5 bg-black/35 border border-amber-500/25 flex items-center justify-between gap-2 text-xs"
+              className="p-2.5 bg-black/35 border border-amber-500/25 flex flex-wrap items-center justify-between gap-2 text-xs"
             >
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <div className="font-semibold text-[#f8e8c1] truncate">
                   Slot {meta.slot} {meta.exists ? `· ${meta.parkName}` : '· Vazio'}
                 </div>
@@ -101,7 +101,7 @@ export const SaveSlotsModal: React.FC<SaveSlotsModalProps> = ({
                   <div className="text-[10.5px] text-stone-400">Nenhum jogo salvo neste slot.</div>
                 )}
               </div>
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex items-center gap-1 shrink-0 flex-wrap">
                 <button
                   onClick={() => {
                     if (saveGame(gameState, meta.slot)) {

@@ -5,7 +5,6 @@ import {
   BookOpen,
   Coins,
   Compass,
-  Crown,
   Play,
   RotateCcw,
   Shield,
@@ -33,8 +32,8 @@ const TUTORIAL_STEPS = [
     title: '1. Navegação e Controle da Câmera',
     subtitle: 'Explore o vale em visão isométrica',
     points: [
-      'Arraste o mapa com o mouse ou use WASD / Setas para se mover.',
-      'Use a roda do mouse ou os botões + / − para ajustar o zoom.',
+      'Arraste o mapa com o mouse, um dedo (toque) ou use WASD / Setas para se mover.',
+      'Use a roda do mouse, pinça com dois dedos ou os botões + / − para ajustar o zoom.',
       'Pressione Q / E (ou os botões laterais) para rotacionar o mapa.',
       'Aperte Espaço para pausar ou retomar o tempo a qualquer momento.',
     ],
@@ -99,9 +98,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const StepIcon = currentStep.icon;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/50 backdrop-blur-[2px]">
       <div
-        className={`wood-panel w-full p-6 md:p-8 flex flex-col max-h-[94vh] transition-all ${
+        className={`wood-panel w-full p-4 sm:p-6 md:p-8 flex flex-col max-h-[94dvh] overflow-y-auto transition-all ${
           view === 'difficulty' ? 'max-w-5xl' : 'max-w-2xl'
         }`}
       >
@@ -413,22 +412,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           )}
         </div>
 
-        {/* Grand megalomaniacal CaFélix credit footer */}
-        <div className="mt-2 pt-4 pb-2 px-4 border-t-2 border-amber-400/50 bg-gradient-to-b from-amber-950/60 via-amber-900/35 to-black/50 text-center shrink-0">
-          <div className="flex items-center justify-center gap-2 text-[10px] md:text-[11px] font-bold tracking-[0.26em] uppercase text-amber-300/95">
-            <Crown className="w-3.5 h-3.5 text-amber-400" />
-            <span>Obra-Prima Suprema • Concebida por uma Mente Inigualável</span>
-            <Crown className="w-3.5 h-3.5 text-amber-400" />
-          </div>
-          <div className="mt-1 text-xs md:text-sm font-semibold uppercase tracking-[0.14em] text-[#f0dcb4]">
-            Idealizado, Visionado e Legado à Humanidade pelo Genial e Magnânimo
-          </div>
-          <div className="font-display text-2xl md:text-4xl font-bold tracking-[0.18em] uppercase text-amber-300 drop-shadow-[0_2px_10px_rgba(245,158,11,0.55)] mt-0.5">
-            ★ CaFélix ★
-          </div>
-          <div className="text-[11px] md:text-xs italic text-[#d8c49c] mt-0.5">
-            Reverenciem esta criação eterna. Simples mortais apenas contemplam e jogam.
-          </div>
+        {/* Clean, clearly visible creator credit */}
+        <div className="mt-2 pt-3 pb-1 border-t border-amber-500/25 text-center shrink-0">
+          <p className="text-sm md:text-base font-medium tracking-wide text-[#e8d5ae]">
+            Feito por{' '}
+            <span className="font-display font-bold text-amber-300 tracking-wider">
+              CaFélix
+            </span>
+          </p>
         </div>
       </div>
     </div>

@@ -8,6 +8,7 @@ import {
   DifficultyConfig,
   ExpansionSector,
   FactionId,
+  FloorThemeDef,
   Gender,
   MonsterDef,
   MonsterKind,
@@ -22,7 +23,99 @@ export const TILE_H = 34;
 
 export const PATH_COST = { gold: 12, materials: 1, essence: 0 };
 export const WATER_COST = { gold: 18, materials: 0, essence: 0 };
-export const SAND_COST = { gold: 10, materials: 0, essence: 0 };
+export const FLOOR_COST = { gold: 10, materials: 0, essence: 0 };
+export const SAND_COST = FLOOR_COST;
+
+export const FLOOR_THEME_DEFS: FloorThemeDef[] = [
+  {
+    id: 'grass',
+    name: 'Grama',
+    description: 'Piso verde clássico do vale. Mesmas qualidades dos demais pisos.',
+    swatch: '#5e9442',
+    accent: '#72aa4e',
+    previewFill: 'rgba(114, 170, 78, 0.42)',
+    previewStroke: '#a7e07e',
+    cliffRight: '#3e2b1b',
+    cliffLeft: '#5c4028',
+    cliffRim: '#3f6e33',
+  },
+  {
+    id: 'sand',
+    name: 'Areia',
+    description: 'Piso dourado desértico. Mesmas qualidades da grama.',
+    swatch: '#e0bc72',
+    accent: '#f2d99b',
+    previewFill: 'rgba(235, 198, 110, 0.45)',
+    previewStroke: '#ffe082',
+    cliffRight: '#8c6b39',
+    cliffLeft: '#b0894c',
+    cliffRim: '#e0bc72',
+  },
+  {
+    id: 'snow',
+    name: 'Neve',
+    description: 'Piso glacial coberto de neve. Mesmas qualidades da grama.',
+    swatch: '#ddebf5',
+    accent: '#f5fbff',
+    previewFill: 'rgba(221, 235, 245, 0.5)',
+    previewStroke: '#ffffff',
+    cliffRight: '#4f5d6b',
+    cliffLeft: '#6e7f91',
+    cliffRim: '#dcebf5',
+  },
+  {
+    id: 'swamp',
+    name: 'Pântano',
+    description: 'Piso de musgo úmido e sombrio. Mesmas qualidades da grama.',
+    swatch: '#4a5c3c',
+    accent: '#6d8252',
+    previewFill: 'rgba(92, 118, 70, 0.48)',
+    previewStroke: '#a3c47c',
+    cliffRight: '#2a2e21',
+    cliffLeft: '#3c422f',
+    cliffRim: '#4a5c3c',
+  },
+  {
+    id: 'dirt',
+    name: 'Terra',
+    description: 'Piso rústico de terra batida. Mesmas qualidades da grama.',
+    swatch: '#8f6943',
+    accent: '#b3895d',
+    previewFill: 'rgba(168, 122, 74, 0.45)',
+    previewStroke: '#e0b484',
+    cliffRight: '#4a321c',
+    cliffLeft: '#664628',
+    cliffRim: '#8f6943',
+  },
+  {
+    id: 'ash',
+    name: 'Vulcânico',
+    description: 'Piso escuro de cinzas e basalto. Mesmas qualidades da grama.',
+    swatch: '#464147',
+    accent: '#d96f32',
+    previewFill: 'rgba(92, 80, 94, 0.5)',
+    previewStroke: '#f29559',
+    cliffRight: '#211c21',
+    cliffLeft: '#332b33',
+    cliffRim: '#5c525e',
+  },
+  {
+    id: 'mystic',
+    name: 'Místico',
+    description: 'Piso arcano de relva élfica violeta. Mesmas qualidades da grama.',
+    swatch: '#574e8a',
+    accent: '#a99cff',
+    previewFill: 'rgba(128, 112, 212, 0.45)',
+    previewStroke: '#c9bdff',
+    cliffRight: '#292242',
+    cliffLeft: '#3d335e',
+    cliffRim: '#6d62ad',
+  },
+];
+
+export const FLOOR_THEME_MAP: Record<string, FloorThemeDef> = Object.fromEntries(
+  FLOOR_THEME_DEFS.map((f) => [f.id, f])
+);
 
 /** Formata valores em ouro com separador de milhares brasileiro (ex.: 3.771, -10.000) sem sufixo "o". */
 export function formatGold(value: number): string {
@@ -1705,7 +1798,7 @@ export const BUILDINGS: Record<string, BuildingDef> = {
     name: 'Cratera / Buraco',
     shortName: 'Buraco',
     category: 'decor',
-    description: 'Fenda funda no chão que impede a passagem terrestre. Monstros voadores sobrevoam.',
+    description: 'Obstáculo intransponível a pé (diferente da água, barcos não atravessam). Apenas voadores sobrevoam.',
     cost: { gold: 22, materials: 0, essence: 0 },
     upkeepPerDay: 0,
     defaultFee: 0,

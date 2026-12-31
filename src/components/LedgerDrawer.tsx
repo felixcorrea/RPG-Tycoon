@@ -94,7 +94,7 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
   );
 
   return (
-    <aside className="pointer-events-auto wood-panel fixed top-16 right-3 bottom-24 w-[356px] md:w-[440px] z-30 flex flex-col overflow-hidden">
+    <aside className="pointer-events-auto wood-panel fixed z-30 flex flex-col overflow-hidden left-2 right-2 bottom-[102px] max-h-[60dvh] w-auto md:left-auto md:right-3 md:top-[96px] lg:top-16 md:bottom-24 md:max-h-none md:w-[440px]">
       <div className="flex items-center justify-between gap-1 px-2.5 py-2 border-b border-amber-500/20">
         <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar">
           {(

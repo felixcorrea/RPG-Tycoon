@@ -12,6 +12,8 @@ import {
   FIRST_NAMES_F,
   FIRST_NAMES_M,
   FIRST_NAMES_NB,
+  FLOOR_COST,
+  FLOOR_THEME_MAP,
   GENDERS,
   GRID_SIZE,
   HAIR_COLORS,
@@ -43,6 +45,7 @@ import {
   Difficulty,
   ExpansionSector,
   FactionId,
+  FloorThemeId,
   GameState,
   Gender,
   GoldTxCategory,
@@ -62,6 +65,7 @@ import {
   ReputationBreakdown,
   Resources,
   SaveSlotMeta,
+  TerrainType,
   Tile,
   UISnapshot,
   Visitor,
@@ -1403,15 +1407,28 @@ export function createInitialGameState(difficulty: Difficulty = 'normal'): GameS
     }
   }
 
-  // Randomized Desert & Oasis biome in one of the far corners away from inicio (NO, NE, or SE)
-  const desertCorner = pick([
-    { cx: 40, cy: 38, ox: 39, oy: 37 }, // SE
-    { cx: 40, cy: 9, ox: 39, oy: 8 },   // NE
-    { cx: 8, cy: 9, ox: 9, oy: 8 },     // NW
-  ]);
-  const desertRx = 9 + Math.random() * 4;
-  const desertRy = 9 + Math.random() * 4;
+  // Randomized Desert & Oasis biome in one of the far corners away from inicio (SE, NE, or NW)
+  const farCorners = [
+    { id: 'SE', cx: 40, cy: 38, ox: 39, oy: 37 },
+    { id: 'NE', cx: 40, cy: 9, ox: 39, oy: 8 },
+    { id: 'NW', cx: 8, cy: 9, ox: 9, oy: 8 },
+  ];
+  const shuffledCorners = [...farCorners].sort(() => Math.random() - 0.5);
+  const desertCorner = shuffledCorners[0];
+  const snowCorner = shuffledCorners[1];
+  const exoticCorner = shuffledCorners[2];
+
+  const desertRx = 8 + Math.random() * 4;
+  const desertRy = 8 + Math.random() * 4;
   const desertPhase = Math.random() * Math.PI * 2;
+  const snowRx = 7 + Math.random() * 3.5;
+  const snowRy = 7 + Math.random() * 3.5;
+  const snowPhase = Math.random() * Math.PI * 2;
+  const exoticFloor: FloorThemeId = Math.random() < 0.5 ? 'mystic' : 'ash';
+  const exoticRx = 6 + Math.random() * 3;
+  const exoticRy = 6 + Math.random() * 3;
+  const exoticPhase = Math.random() * Math.PI * 2;
+
   for (let y = 0; y < GRID_SIZE; y++) {
     for (let x = 0; x < GRID_SIZE; x++) {
       const t = state.tiles[y][x];
@@ -1424,6 +1441,24 @@ export function createInitialGameState(difficulty: Difficulty = 'normal'): GameS
           t.terrain = 'water';
           t.flowerVariant = 0;
         }
+        continue;
+      }
+      const distSnow = Math.hypot((x - snowCorner.cx) / snowRx, (y - snowCorner.cy) / snowRy);
+      if (distSnow + Math.cos(x * 0.36 - y * 0.34 + snowPhase) * 0.16 < 1.0) {
+        t.terrain = 'snow';
+        t.flowerVariant = Math.random() < 0.22 ? 1 : 0;
+        continue;
+      }
+      const distExotic = Math.hypot((x - exoticCorner.cx) / exoticRx, (y - exoticCorner.cy) / exoticRy);
+      if (distExotic + Math.sin(x * 0.42 + y * 0.28 + exoticPhase) * 0.15 < 0.98) {
+        t.terrain = exoticFloor;
+        t.flowerVariant = Math.random() < 0.25 ? 1 : 0;
+        continue;
+      }
+      // Subtle swamp marshland along locked water banks
+      if (hasAdjacentWater(state, x, y) && Math.random() < 0.42) {
+        t.terrain = 'swamp';
+        t.flowerVariant = Math.random() < 0.32 ? 1 : 0;
       }
     }
   }
@@ -1451,6 +1486,22 @@ export function createInitialGameState(difficulty: Difficulty = 'normal'): GameS
             placeStarterBuilding(state, 'palmeira', x, y);
           } else if (Math.random() < 0.06) {
             placeStarterBuilding(state, Math.random() < 0.78 ? 'cacto' : 'obelisco_deserto', x, y);
+          }
+        } else if (t.terrain === 'snow') {
+          if (Math.random() < 0.16) {
+            placeStarterBuilding(state, Math.random() < 0.75 ? 'cipreste' : 'pedra_grande', x, y);
+          }
+        } else if (t.terrain === 'swamp') {
+          if (Math.random() < 0.18) {
+            placeStarterBuilding(state, Math.random() < 0.55 ? 'carvalho' : 'cipreste', x, y);
+          }
+        } else if (t.terrain === 'ash') {
+          if (Math.random() < 0.09) {
+            placeStarterBuilding(state, 'pedra_grande', x, y);
+          }
+        } else if (t.terrain === 'mystic') {
+          if (Math.random() < 0.11) {
+            placeStarterBuilding(state, Math.random() < 0.68 ? 'carvalho' : 'lanterna', x, y);
           }
         } else {
           const grove =
@@ -1547,7 +1598,11 @@ export function recalculateParkPrestige(state: GameState) {
     else if (def.category === 'camp') buildingsBonus += Math.round(8 * mergeMult);
   }
 
-  const alive = state.visitors.filter((v) => v.alive && !(v.state === 'ON_QUEST' && v.questTimer > 50000));
+  const rosterAlive = (state.closedRoster || []).filter((v) => v.alive);
+  const alive = [
+    ...state.visitors.filter((v) => v.alive && !(v.state === 'ON_QUEST' && v.questTimer > 50000)),
+    ...rosterAlive,
+  ];
   const deadCount = state.visitors.filter((v) => !v.alive).length;
   const legends = alive.filter((v) => v.tier === 'Lenda Viva').length;
   const heroesBonus = legends * 18 + Math.min(120, state.totalDungeonsCleared * 5);
@@ -2058,25 +2113,28 @@ function findPath(
       }
 
       let stepCost = onPath || isGate ? 1.0 : 3.2;
-      if (tile.buildingId && !(nx === ex && ny === ey)) {
+      if (tile.buildingId) {
         const b = state.buildings.find((bb) => bb.id === tile.buildingId);
         const def = b ? BUILDINGS[b.defId] : null;
-        // Árvores, pedras e buracos têm colisão sólida!
-        const isSolidBlocker =
-          !def ||
-          def.blocksMovement ||
-          def.isObstacle ||
-          b?.defId === 'carvalho' ||
-          b?.defId === 'cipreste' ||
-          b?.defId === 'palmeira' ||
-          b?.defId === 'cacto' ||
-          b?.defId === 'pedra_grande' ||
-          b?.defId === 'buraco';
-        if (isSolidBlocker && !onPath && !isGate) {
-          continue;
-        }
-        if (def && !def.isSpecial && def.category !== 'camp' && def.id !== 'poco' && def.id !== 'lanterna') {
-          stepCost = 14.0;
+        // Buraco é sempre obstáculo terrestre intransponível (diferente da água com barco)
+        if (b?.defId === 'buraco') continue;
+        if (!(nx === ex && ny === ey)) {
+          // Árvores e pedras têm colisão sólida!
+          const isSolidBlocker =
+            !def ||
+            def.blocksMovement ||
+            def.isObstacle ||
+            b?.defId === 'carvalho' ||
+            b?.defId === 'cipreste' ||
+            b?.defId === 'palmeira' ||
+            b?.defId === 'cacto' ||
+            b?.defId === 'pedra_grande';
+          if (isSolidBlocker && !onPath && !isGate) {
+            continue;
+          }
+          if (def && !def.isSpecial && def.category !== 'camp' && def.id !== 'poco' && def.id !== 'lanterna') {
+            stepCost = 14.0;
+          }
         }
       }
       const nd = cur.d + stepCost;
@@ -4867,9 +4925,197 @@ function spawnIncomingVisitors(state: GameState) {
   checkBadges(state);
 }
 
+export function closeAndEmptyPark(state: GameState) {
+  if (state.gameOver || state.parkClosed) return;
+  state.parkClosed = true;
+  if (!Array.isArray(state.closedRoster)) state.closedRoster = [];
+
+  for (const b of state.buildings) {
+    b.occupantIds = [];
+  }
+
+  for (const v of state.visitors) {
+    if (!v.alive) continue;
+    // Remove boat gently so they can walk out immediately
+    if (v.inBoat) {
+      v.inBoat = false;
+      v.boatReturning = false;
+      v.boatTimer = 0;
+      const dry = getAdjacentWalkable(state, Math.round(v.x), Math.round(v.y));
+      v.x = dry.x;
+      v.y = dry.y;
+    }
+    v.state = 'LEAVING';
+    v.wantsToLeave = false;
+    v.targetBuildingId = null;
+    v.huntingMonsterId = null;
+    v.huntingAnimalId = null;
+    v.duelOpponentId = null;
+    v.raidGroupIds = [];
+    v.activityLabel = 'Saindo (parque fechado)';
+    v.desireLabel = 'Aguardando reabertura';
+    const pathOut = findPath(state, v.x, v.y, state.gatePos.x, state.gatePos.y, true);
+    v.path = pathOut;
+  }
+
+  addLog(
+    state,
+    'info',
+    'Parque fechado para reforma! Aventureiros saindo. Dias, manutenção e gastos foram pausados.'
+  );
+  sound.build();
+}
+
+export function evacuateParkImmediately(state: GameState) {
+  if (!state.parkClosed) {
+    closeAndEmptyPark(state);
+  }
+  if (!Array.isArray(state.closedRoster)) state.closedRoster = [];
+  for (const b of state.buildings) {
+    b.occupantIds = [];
+  }
+  const remaining: Visitor[] = [];
+  for (const v of state.visitors) {
+    if (v.alive) {
+      v.inBoat = false;
+      v.boatReturning = false;
+      v.boatTimer = 0;
+      v.path = [];
+      v.targetBuildingId = null;
+      v.huntingMonsterId = null;
+      v.huntingAnimalId = null;
+      v.duelOpponentId = null;
+      v.raidGroupIds = [];
+      v.wantsToLeave = false;
+      v.state = 'WANDERING';
+      state.closedRoster.push(v);
+    } else {
+      remaining.push(v);
+    }
+  }
+  state.visitors = remaining;
+  addLog(state, 'info', 'Todos os aventureiros saíram com segurança. O parque está vazio para reforma.');
+  sound.build();
+}
+
+export function reopenPark(state: GameState) {
+  if (!state.parkClosed) return;
+  state.parkClosed = false;
+  state.paused = false;
+
+  // Resume any visitors still walking out
+  for (const v of state.visitors) {
+    if (!v.alive) continue;
+    if (v.state === 'LEAVING') {
+      v.state = 'WANDERING';
+      v.wantsToLeave = false;
+      v.activityLabel = 'Explorando novamente!';
+      v.desireLabel = 'Explorar masmorras e caçar';
+      v.activityTimer = randRange(0.4, 1.4);
+      v.path = [];
+    }
+  }
+
+  // Bring safely evacuated adventurers back through the Portão Real
+  const roster = Array.isArray(state.closedRoster) ? state.closedRoster : [];
+  if (roster.length > 0) {
+    const entry = getAdjacentWalkable(state, state.gatePos.x, state.gatePos.y);
+    for (const v of roster) {
+      v.x = entry.x + randRange(-0.4, 0.4);
+      v.y = Math.max(0, entry.y + randRange(-0.5, 0.1));
+      v.state = 'WANDERING';
+      v.wantsToLeave = false;
+      v.path = [];
+      v.activityLabel = 'Retornou após reabertura!';
+      v.desireLabel = 'Explorar masmorras e caçar';
+      v.activityTimer = randRange(0.5, 2.2);
+      state.visitors.push(v);
+    }
+    state.closedRoster = [];
+  }
+
+  state.nextVisitorTimer = Math.min(state.nextVisitorTimer, 4);
+  addLog(state, 'info', 'Parque reaberto! Os dias voltaram a contar e os aventureiros retornaram.');
+  sound.expand();
+}
+
 export function stepSimulation(state: GameState, rawDt: number) {
   if (state.gameOver) return;
   const dt = Math.min(rawDt, 0.08) * (state.paused ? 0 : state.speed);
+
+  // Calm remodeling mode: zero day progress, zero upkeep, zero spending, zero combat/hunger!
+  if (state.parkClosed) {
+    const animDt = Math.min(rawDt, 0.08);
+    if (!Array.isArray(state.closedRoster)) state.closedRoster = [];
+    const stillHere: Visitor[] = [];
+    for (const v of state.visitors) {
+      if (!v.alive) {
+        stillHere.push(v);
+        continue;
+      }
+      const nearGate = Math.hypot(v.x - state.gatePos.x, v.y - state.gatePos.y) <= 2.3;
+      if (nearGate) {
+        v.path = [];
+        v.targetBuildingId = null;
+        v.state = 'WANDERING';
+        v.wantsToLeave = false;
+        state.closedRoster.push(v);
+        continue;
+      }
+      if (v.path.length > 0) {
+        const next = v.path[0];
+        const dx = next.x - v.x;
+        const dy = next.y - v.y;
+        const dist = Math.hypot(dx, dy);
+        const step = 2.6 * animDt;
+        if (dist <= step) {
+          v.x = next.x;
+          v.y = next.y;
+          v.path.shift();
+        } else {
+          v.x += (dx / dist) * step;
+          v.y += (dy / dist) * step;
+        }
+        v.facing = dx - dy >= 0 ? 1 : -1;
+        v.walkPhase += animDt * 6.5;
+      } else {
+        const toGate = findPath(state, v.x, v.y, state.gatePos.x, state.gatePos.y, true);
+        if (toGate.length > 0) {
+          v.path = toGate;
+        } else {
+          // Safely exit if surrounded by player edits during remodeling
+          v.path = [];
+          v.state = 'WANDERING';
+          v.wantsToLeave = false;
+          state.closedRoster.push(v);
+          continue;
+        }
+      }
+      stillHere.push(v);
+    }
+    state.visitors = stillHere;
+
+    // Keep visual feedback particles/floating texts decaying smoothly while building
+    for (const ft of state.floatingTexts) {
+      ft.life += animDt;
+      ft.z += animDt * 18;
+    }
+    state.floatingTexts = state.floatingTexts.filter((ft) => ft.life < ft.maxLife);
+    for (const p of state.particles) {
+      p.life += animDt;
+      p.x += p.vx * animDt;
+      p.y += p.vy * animDt;
+      p.z += p.vz * animDt;
+      p.alpha = 1 - p.life / p.maxLife;
+    }
+    state.particles = state.particles.filter((p) => p.life < p.maxLife);
+    if (state.lightningEffects && state.lightningEffects.length > 0) {
+      for (const fx of state.lightningEffects) fx.life += animDt;
+      state.lightningEffects = state.lightningEffects.filter((fx) => fx.life < fx.maxLife);
+    }
+    return;
+  }
+
   if (dt <= 0) return;
 
   state.timeElapsed += dt;
@@ -5399,10 +5645,13 @@ export function stepSimulation(state: GameState, rawDt: number) {
       continue;
     }
 
-    // Never allow non-boat visitors (including mounted/Griffin riders) to stay on water
+    // Never allow non-boat visitors (including mounted/Griffin riders) to stay on water or inside a buraco pit
     if (!isWalkableLand(state, v.x, v.y)) {
       const curTile = state.tiles[Math.round(v.y)]?.[Math.round(v.x)];
-      if (curTile && curTile.terrain === 'water' && !curTile.isBridge) {
+      const onBuraco =
+        curTile?.buildingId &&
+        state.buildings.find((bb) => bb.id === curTile.buildingId)?.defId === 'buraco';
+      if ((curTile && curTile.terrain === 'water' && !curTile.isBridge) || onBuraco) {
         const dry = getAdjacentWalkable(state, Math.round(v.x), Math.round(v.y));
         v.x = dry.x;
         v.y = dry.y;
@@ -5431,10 +5680,13 @@ export function stepSimulation(state: GameState, rawDt: number) {
         nextY = v.y + (dy / dist) * step;
       }
 
-      // Hard block entering water tiles without a bridge (even on winged mounts)
+      // Hard block entering water tiles without a bridge OR buraco obstacle tiles
       if (!isWalkableLand(state, nextX, nextY)) {
         const nextTile = state.tiles[Math.round(nextY)]?.[Math.round(nextX)];
-        if (nextTile && nextTile.terrain === 'water' && !nextTile.isBridge) {
+        const nextIsBuraco =
+          nextTile?.buildingId &&
+          state.buildings.find((bb) => bb.id === nextTile.buildingId)?.defId === 'buraco';
+        if ((nextTile && nextTile.terrain === 'water' && !nextTile.isBridge) || nextIsBuraco) {
           v.path = [];
           continue;
         }
@@ -5752,16 +6004,27 @@ export function placeWater(state: GameState, x: number, y: number): boolean {
   return true;
 }
 
-export function placeSand(state: GameState, x: number, y: number): boolean {
+export function isFloorTerrain(terrain: TerrainType): boolean {
+  return terrain !== 'water';
+}
+
+export function placeFloor(state: GameState, x: number, y: number, floor: FloorThemeId): boolean {
   const t = state.tiles[y]?.[x];
-  if (!t || !t.unlocked || t.terrain === 'water' || t.terrain === 'sand' || t.buildingId || t.hasPath) return false;
-  if (!canAfford(state.resources, SAND_COST)) return false;
-  deductResources(state.resources, SAND_COST);
-  if (SAND_COST.gold > 0) recordGoldTx(state, -SAND_COST.gold, 'build', 'Areia');
-  t.terrain = 'sand';
-  t.flowerVariant = Math.random() < 0.25 ? 1 : 0;
+  if (!t || !t.unlocked || t.terrain === 'water' || t.terrain === floor || t.buildingId || t.hasPath) {
+    return false;
+  }
+  if (!canAfford(state.resources, FLOOR_COST)) return false;
+  deductResources(state.resources, FLOOR_COST);
+  const label = FLOOR_THEME_MAP[floor]?.name || floor;
+  if (FLOOR_COST.gold > 0) recordGoldTx(state, -FLOOR_COST.gold, 'build', `Piso: ${label}`);
+  t.terrain = floor;
+  t.flowerVariant = Math.random() < 0.24 ? 1 : 0;
   sound.build();
   return true;
+}
+
+export function placeSand(state: GameState, x: number, y: number): boolean {
+  return placeFloor(state, x, y, 'sand');
 }
 
 export function canPlaceBuilding(state: GameState, defId: string, x: number, y: number): { ok: boolean; reason?: string } {
@@ -5771,7 +6034,13 @@ export function canPlaceBuilding(state: GameState, defId: string, x: number, y: 
   if (!t) return { ok: false, reason: 'Fora do mapa.' };
   if (!t.unlocked) return { ok: false, reason: 'Expanda este setor primeiro.' };
   if (t.terrain === 'water') return { ok: false, reason: 'Não é possível construir sobre a água.' };
-  if (t.buildingId) return { ok: false, reason: 'Terreno já ocupado.' };
+  if (t.buildingId) {
+    const existing = state.buildings.find((bb) => bb.id === t.buildingId);
+    if (existing?.defId === 'buraco') {
+      return { ok: false, reason: 'Não é possível construir sobre um buraco.' };
+    }
+    return { ok: false, reason: 'Terreno já ocupado.' };
+  }
   if (def.isBoatDock && !hasAdjacentWater(state, x, y)) {
     return { ok: false, reason: 'O Cais de Barcos precisa ficar ao lado da água!' };
   }
@@ -5880,9 +6149,15 @@ export function canMoveVisitorTo(
   if (!t) return { ok: false, reason: 'Fora do mapa.' };
   if (!t.unlocked) return { ok: false, reason: 'Expanda este setor primeiro.' };
   if (t.terrain === 'water' && !t.isBridge && !v.inBoat) {
-    return { ok: false, reason: 'Aventureiros a pé não podem ficar na água.' };
+    return { ok: false, reason: 'Aventureiros a pé não podem ficar na água (só de barco pelo porto).' };
   }
-  if (t.buildingId) return { ok: false, reason: 'Espaço ocupado por uma instalação.' };
+  if (t.buildingId) {
+    const existing = state.buildings.find((bb) => bb.id === t.buildingId);
+    if (existing?.defId === 'buraco') {
+      return { ok: false, reason: 'Buracos são obstáculos intransponíveis.' };
+    }
+    return { ok: false, reason: 'Espaço ocupado por uma instalação.' };
+  }
   return { ok: true };
 }
 
@@ -6022,7 +6297,7 @@ export function demolishAt(state: GameState, x: number, y: number): boolean {
     if (refund > 0) recordGoldTx(state, refund, 'refund', 'Demolição: Caminho');
     return true;
   }
-  if (t.terrain === 'water' || t.terrain === 'sand') {
+  if (t.terrain !== 'grass') {
     const hasMon = state.monsters.some((m) => {
       const mhx = Math.round(m.homeX);
       const mhy = Math.round(m.homeY);
@@ -6127,6 +6402,9 @@ export function makeSnapshot(state: GameState): UISnapshot {
     debtAlertStage: getDebtAlertStage(state.resources.gold),
     gameOver: !!state.gameOver,
     gameOverReason: state.gameOverReason || null,
+    parkClosed: !!state.parkClosed,
+    evacuatingCount: state.parkClosed ? alive.length : 0,
+    closedRosterCount: Array.isArray(state.closedRoster) ? state.closedRoster.length : 0,
     unlockedBadges: Array.isArray(state.unlockedBadges) ? [...state.unlockedBadges] : [],
     tutorialDismissed: !!state.tutorialDismissed,
   };
@@ -6142,7 +6420,15 @@ export function unlockBadge(state: GameState, badgeId: string) {
 }
 
 export function getBadgeProgress(state: UISnapshot | GameState, badgeId: string): number {
-  const alive = state.visitors.filter((v) => v.alive && !(v.state === 'ON_QUEST' && v.questTimer > 50000)).length;
+  const closedCount =
+    'closedRosterCount' in state
+      ? state.closedRosterCount
+      : Array.isArray(state.closedRoster)
+      ? state.closedRoster.length
+      : 0;
+  const alive =
+    state.visitors.filter((v) => v.alive && !(v.state === 'ON_QUEST' && v.questTimer > 50000)).length +
+    closedCount;
   switch (badgeId) {
     case 'pop_25':
     case 'pop_100':
@@ -6208,6 +6494,8 @@ function hydrateLoadedState(parsed: GameState): GameState | null {
   if (parsed.gameOver === undefined) parsed.gameOver = false;
   if (parsed.gameOverReason === undefined) parsed.gameOverReason = null;
   if ((parsed.gameOverReason as string) === 'hr_takeovers') parsed.gameOverReason = 'bankruptcy';
+  if (parsed.parkClosed === undefined) parsed.parkClosed = false;
+  if (!Array.isArray(parsed.closedRoster)) parsed.closedRoster = [];
   if (!Array.isArray(parsed.unlockedBadges)) parsed.unlockedBadges = [];
   parsed.unlockedBadges = parsed.unlockedBadges.filter((id) => id !== 'hr_survivor');
   // Migrate away legacy HR buildings/tiles safely

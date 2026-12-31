@@ -149,7 +149,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     const statGear = v.statGear || [];
 
     return (
-      <aside className="pointer-events-auto parchment-panel fixed top-16 left-3 bottom-24 w-[316px] md:w-[336px] z-30 flex flex-col overflow-hidden">
+      <aside className="pointer-events-auto parchment-panel fixed z-30 flex flex-col overflow-hidden left-2 right-2 bottom-[102px] max-h-[56dvh] w-auto md:left-3 md:right-auto md:top-[96px] lg:top-16 md:bottom-24 md:max-h-[calc(100dvh-11rem)] md:w-[336px]">
         <div className="px-4 py-3 border-b border-[#b59761]/50 bg-[#e8d5ad]/70 space-y-2.5">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
@@ -677,7 +677,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     const wlAffordable = wlCost ? canAfford(gameState.resources, wlCost) : false;
 
     return (
-      <aside className="pointer-events-auto parchment-panel fixed top-16 left-3 max-h-[82vh] w-[316px] md:w-[336px] z-30 flex flex-col overflow-hidden">
+      <aside className="pointer-events-auto parchment-panel fixed z-30 flex flex-col overflow-hidden left-2 right-2 bottom-[102px] max-h-[56dvh] w-auto md:left-3 md:right-auto md:top-[96px] lg:top-16 md:bottom-auto md:max-h-[calc(100dvh-11rem)] md:w-[336px]">
         <div className="px-4 py-3 border-b border-[#b59761]/50 bg-[#e8d5ad]/70 space-y-2">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
@@ -1325,7 +1325,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     const ok = avail && canAfford(gameState.resources, cost);
 
     return (
-      <aside className="pointer-events-auto parchment-panel fixed top-16 left-3 w-[300px] z-30 overflow-hidden">
+      <aside className="pointer-events-auto parchment-panel fixed z-30 flex flex-col overflow-hidden left-2 right-2 bottom-[102px] max-h-[56dvh] w-auto md:left-3 md:right-auto md:top-[96px] lg:top-16 md:bottom-auto md:w-[308px]">
         <div className="px-4 py-3 border-b border-[#b59761]/50 flex items-start justify-between gap-2 bg-[#e8d5ad]/70">
           <div>
             <h2 className="font-display font-bold text-base text-[#2b1f13]">{sector.name}</h2>
@@ -1383,7 +1383,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     const investedGold = Math.round(m.investedGold || 0);
 
     return (
-      <aside className="pointer-events-auto parchment-panel fixed top-16 left-3 max-h-[82vh] w-[316px] md:w-[336px] z-30 flex flex-col overflow-hidden">
+      <aside className="pointer-events-auto parchment-panel fixed z-30 flex flex-col overflow-hidden left-2 right-2 bottom-[102px] max-h-[56dvh] w-auto md:left-3 md:right-auto md:top-[96px] lg:top-16 md:bottom-auto md:max-h-[calc(100dvh-11rem)] md:w-[336px]">
         <div className="px-4 py-3 border-b border-[#b59761]/50 bg-[#e8d5ad]/70 space-y-2">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">

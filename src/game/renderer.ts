@@ -1,4 +1,4 @@
-import { BUILDINGS, GRID_SIZE, MONSTER_DEFS, TILE_H, TILE_W } from './catalog';
+import { BUILDINGS, FLOOR_THEME_MAP, GRID_SIZE, MONSTER_DEFS, TILE_H, TILE_W } from './catalog';
 import {
   canMoveBuildingTo,
   canMoveVisitorTo,
@@ -20,6 +20,7 @@ import {
 } from './pixelSprites';
 import {
   BuildingInstance,
+  FloorThemeId,
   GameState,
   HeldEntity,
   MonsterKind,
@@ -43,6 +44,7 @@ export interface RenderContextOptions {
   tool: ToolMode;
   selectedBuildId: string | null;
   selectedMonsterKind: MonsterKind | null;
+  selectedFloor?: FloorThemeId;
   monsterSpawnConfig?: MonsterSpawnConfig;
   selectedEntity: SelectedEntity;
   hoverTile: { x: number; y: number } | null;
@@ -890,13 +892,32 @@ export function renderWorld(
         kind = 'path';
       } else if (tile.terrain === 'water') {
         kind = `water_${(waterFrame + x + y) % 2}`;
-      } else if (tile.terrain === 'sand') {
+      } else if (
+        tile.terrain === 'sand' ||
+        tile.terrain === 'snow' ||
+        tile.terrain === 'swamp' ||
+        tile.terrain === 'dirt' ||
+        tile.terrain === 'ash' ||
+        tile.terrain === 'mystic'
+      ) {
+        const variantSuffix =
+          tile.terrain === 'sand'
+            ? 'dune'
+            : tile.terrain === 'snow'
+            ? 'drift'
+            : tile.terrain === 'swamp'
+            ? 'pool'
+            : tile.terrain === 'dirt'
+            ? 'pebble'
+            : tile.terrain === 'ash'
+            ? 'ember'
+            : 'crystal';
         if (!tile.unlocked) {
-          kind = 'sand_locked';
+          kind = `${tile.terrain}_locked`;
         } else if (tile.flowerVariant === 1) {
-          kind = 'sand_dune';
+          kind = `${tile.terrain}_${variantSuffix}`;
         } else {
-          kind = (x + y) % 2 === 0 ? 'sand_0' : 'sand_1';
+          kind = `${tile.terrain}_${(x + y) % 2 === 0 ? 0 : 1}`;
         }
       } else if (!tile.unlocked) {
         kind = 'grass_3';
@@ -913,8 +934,9 @@ export function renderWorld(
       drawSprite(ctx, tileSp, sx, sy, PIXEL_SCALE);
 
       // Layered pixel earth/rock floating cliff edge along rotated south-facing boundaries
+      const floorTheme = FLOOR_THEME_MAP[tile.terrain] || FLOOR_THEME_MAP.grass;
       if (rx === GRID_SIZE - 1) {
-        ctx.fillStyle = tile.terrain === 'sand' ? '#8c6b39' : '#3e2b1b';
+        ctx.fillStyle = floorTheme.cliffRight;
         ctx.beginPath();
         ctx.moveTo(sx + TILE_W / 2, sy);
         ctx.lineTo(sx, sy + TILE_H / 2);
@@ -924,7 +946,7 @@ export function renderWorld(
         ctx.fill();
       }
       if (ry === GRID_SIZE - 1) {
-        ctx.fillStyle = tile.terrain === 'sand' ? '#b0894c' : '#5c4028';
+        ctx.fillStyle = floorTheme.cliffLeft;
         ctx.beginPath();
         ctx.moveTo(sx - TILE_W / 2, sy);
         ctx.lineTo(sx, sy + TILE_H / 2);
@@ -932,7 +954,7 @@ export function renderWorld(
         ctx.lineTo(sx - TILE_W / 2, sy + 24);
         ctx.closePath();
         ctx.fill();
-        ctx.fillStyle = tile.terrain === 'sand' ? '#e0bc72' : '#3f6e33';
+        ctx.fillStyle = floorTheme.cliffRim;
         ctx.fillRect(Math.round(sx - TILE_W / 2), Math.round(sy), 6, 4);
       }
 
@@ -1052,9 +1074,11 @@ export function renderWorld(
       ctx.fill();
       ctx.lineWidth = 2;
       ctx.stroke();
-    } else if (opts.tool === 'sand') {
-      ctx.fillStyle = 'rgba(235, 198, 110, 0.45)';
-      ctx.strokeStyle = '#ffe082';
+    } else if (opts.tool === 'sand' || opts.tool === 'floor') {
+      const fId = opts.tool === 'sand' ? 'sand' : opts.selectedFloor || 'grass';
+      const ft = FLOOR_THEME_MAP[fId] || FLOOR_THEME_MAP.grass;
+      ctx.fillStyle = ft.previewFill;
+      ctx.strokeStyle = ft.previewStroke;
       ctx.fill();
       ctx.lineWidth = 2;
       ctx.stroke();

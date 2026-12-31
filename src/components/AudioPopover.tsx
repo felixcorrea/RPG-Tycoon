@@ -61,7 +61,7 @@ export const AudioPopover: React.FC<AudioPopoverProps> = ({ open, audio, onClose
   return (
     <div
       ref={panelRef}
-      className="pointer-events-auto parchment-panel fixed top-14 right-3 w-[308px] max-w-[92vw] z-40 flex flex-col overflow-hidden text-[#2b1f13]"
+      className="pointer-events-auto parchment-panel fixed top-[92px] lg:top-14 right-2 sm:right-3 w-[308px] max-w-[calc(100vw-16px)] max-h-[calc(100dvh-112px)] overflow-y-auto z-40 flex flex-col text-[#2b1f13]"
     >
       {/* Header */}
       <div className="px-3.5 py-2.5 border-b border-[#8f6f3b]/55 bg-[#e5d0a3]/90 flex items-center justify-between gap-2">

@@ -80,7 +80,7 @@ export type Difficulty = 'bebezinho' | 'easy' | 'normal' | 'hard' | 'hardcore';
 
 export type GameMode = 'TITLE' | 'PLAYING';
 
-export type ToolMode = 'inspect' | 'move' | 'path' | 'water' | 'sand' | 'demolish' | 'expand' | 'build';
+export type ToolMode = 'inspect' | 'move' | 'path' | 'water' | 'floor' | 'sand' | 'demolish' | 'expand' | 'build';
 
 export type HeldEntity =
   | { type: 'visitor'; id: string }
@@ -159,7 +159,31 @@ export interface DailyHistoryEntry {
   aliveCount: number;
 }
 
-export type TerrainType = 'grass' | 'water' | 'meadow' | 'dirt' | 'sand';
+export type TerrainType =
+  | 'grass'
+  | 'water'
+  | 'meadow'
+  | 'dirt'
+  | 'sand'
+  | 'snow'
+  | 'swamp'
+  | 'ash'
+  | 'mystic';
+
+export type FloorThemeId = 'grass' | 'sand' | 'snow' | 'swamp' | 'dirt' | 'ash' | 'mystic';
+
+export interface FloorThemeDef {
+  id: FloorThemeId;
+  name: string;
+  description: string;
+  swatch: string;
+  accent: string;
+  previewFill: string;
+  previewStroke: string;
+  cliffRight: string;
+  cliffLeft: string;
+  cliffRim: string;
+}
 
 export interface Resources {
   gold: number;
@@ -643,6 +667,8 @@ export interface GameState {
   debtAlertStage?: number;
   gameOver?: boolean;
   gameOverReason?: 'bankruptcy' | 'all_abandoned' | null;
+  parkClosed?: boolean;
+  closedRoster?: Visitor[];
   tutorialDismissed?: boolean;
   lightningEffects?: LightningStrikeEffect[];
   startingGold?: number;
@@ -799,5 +825,8 @@ export interface UISnapshot {
   debtAlertStage: number;
   gameOver: boolean;
   gameOverReason: 'bankruptcy' | 'all_abandoned' | null;
+  parkClosed: boolean;
+  evacuatingCount: number;
+  closedRosterCount: number;
   tutorialDismissed: boolean;
 }

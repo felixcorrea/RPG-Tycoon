@@ -354,6 +354,108 @@ export function getTerrainSprite(kind: string): PixelSprite {
       p.px(cx - 2, cy + 4, '#fff0c2');
       p.px(cx + 7, cy - 2, '#fff0c2');
     }
+  } else if (kind.startsWith('snow_')) {
+    const isLocked = kind === 'snow_locked';
+    const isDrift = kind === 'snow_drift';
+    const shade = kind.endsWith('1') ? 1 : 0;
+    const base = isLocked ? '#8ea0b3' : shade ? '#d4e6f2' : '#e1eff7';
+    const hi = isLocked ? '#abc0d4' : '#ffffff';
+    const lo = isLocked ? '#6f8296' : '#a9c4d6';
+    p.isoDiamond(cx, cy, 17, 8.5, base);
+    p.line(cx - 8, cy - 2, cx - 1, cy - 3, hi);
+    p.line(cx + 2, cy + 2, cx + 9, cy + 1, hi);
+    p.line(cx - 6, cy + 3, cx + 1, cy + 2, lo);
+    if (isDrift) {
+      p.line(cx - 10, cy + 0, cx - 1, cy - 4, hi);
+      p.line(cx - 1, cy - 4, cx + 7, cy - 1, lo);
+      p.px(cx + 2, cy - 4, hi);
+    }
+    p.px(cx - 3 + shade * 2, cy - 1, lo);
+    if (!isLocked) {
+      p.px(cx + 5, cy - 2, '#ffffff');
+      p.px(cx - 5, cy + 2, '#c6ecff');
+    }
+  } else if (kind.startsWith('swamp_')) {
+    const isLocked = kind === 'swamp_locked';
+    const isPool = kind === 'swamp_pool';
+    const shade = kind.endsWith('1') ? 1 : 0;
+    const base = isLocked ? '#2f3829' : shade ? '#475939' : '#506440';
+    const hi = isLocked ? '#3e4a35' : '#6c8551';
+    const lo = isLocked ? '#22291d' : '#313d26';
+    p.isoDiamond(cx, cy, 17, 8.5, base);
+    for (let i = 0; i < 14; i++) {
+      const dx = Math.round(((i * 9 + shade * 4) % 24) - 12);
+      const dy = Math.round(((i * 7 + shade * 3) % 10) - 5);
+      if (Math.abs(dx) / 15 + Math.abs(dy) / 7.5 < 0.9) {
+        p.px(cx + dx, cy + dy, i % 3 === 0 ? hi : lo);
+      }
+    }
+    if (isPool && !isLocked) {
+      p.ellipse(cx - 2, cy + 1, 5, 2, '#2d4d45');
+      p.line(cx - 4, cy + 0, cx - 1, cy + 0, '#5a8f7a');
+      p.px(cx + 5, cy - 2, '#7b994d');
+      p.px(cx + 5, cy - 3, '#a4c464');
+    }
+  } else if (kind.startsWith('dirt_')) {
+    const isLocked = kind === 'dirt_locked';
+    const isPebble = kind === 'dirt_pebble';
+    const shade = kind.endsWith('1') ? 1 : 0;
+    const base = isLocked ? '#5c4630' : shade ? '#87623d' : '#966e46';
+    const hi = isLocked ? '#70563c' : '#b58a5c';
+    const lo = isLocked ? '#453322' : '#66482b';
+    p.isoDiamond(cx, cy, 17, 8.5, base);
+    p.line(cx - 8, cy + 1, cx - 2, cy - 1, lo);
+    p.line(cx + 1, cy + 2, cx + 8, cy + 0, lo);
+    p.px(cx - 4 + shade, cy - 2, hi);
+    p.px(cx + 4 - shade, cy + 1, hi);
+    p.px(cx - 1, cy + 3, hi);
+    if (isPebble && !isLocked) {
+      p.rect(cx - 5, cy - 1, 2, 2, '#a39889');
+      p.px(cx + 5, cy - 2, '#8a8072');
+      p.px(cx + 2, cy + 2, '#7a5837');
+    }
+  } else if (kind.startsWith('ash_')) {
+    const isLocked = kind === 'ash_locked';
+    const isEmber = kind === 'ash_ember';
+    const shade = kind.endsWith('1') ? 1 : 0;
+    const base = isLocked ? '#2a262b' : shade ? '#423c45' : '#4d4650';
+    const hi = isLocked ? '#38333a' : '#6a616e';
+    const lo = isLocked ? '#1c191d' : '#2c272e';
+    p.isoDiamond(cx, cy, 17, 8.5, base);
+    p.line(cx - 7, cy - 2, cx - 1, cy + 1, lo);
+    p.line(cx + 1, cy - 2, cx + 6, cy + 1, lo);
+    p.px(cx - 4, cy + 2, hi);
+    p.px(cx + 3, cy - 3, hi);
+    p.px(cx + 7, cy + 2, hi);
+    if (isEmber && !isLocked) {
+      p.px(cx - 2, cy + 0, '#ff7b29');
+      p.px(cx - 1, cy + 0, '#ffd05c');
+      p.px(cx + 4, cy + 2, '#d9481f');
+    }
+  } else if (kind.startsWith('mystic_')) {
+    const isLocked = kind === 'mystic_locked';
+    const isCrystal = kind === 'mystic_crystal';
+    const shade = kind.endsWith('1') ? 1 : 0;
+    const base = isLocked ? '#342e52' : shade ? '#4f4680' : '#5b5291';
+    const hi = isLocked ? '#463f6e' : '#8578cc';
+    const lo = isLocked ? '#241f3b' : '#3a3261';
+    p.isoDiamond(cx, cy, 17, 8.5, base);
+    for (let i = 0; i < 12; i++) {
+      const dx = Math.round(((i * 11 + shade * 5) % 24) - 12);
+      const dy = Math.round(((i * 7 + shade * 2) % 10) - 5);
+      if (Math.abs(dx) / 15 + Math.abs(dy) / 7.5 < 0.88) {
+        p.px(cx + dx, cy + dy, i % 3 === 0 ? hi : lo);
+      }
+    }
+    if (isCrystal && !isLocked) {
+      p.px(cx - 4, cy + 0, '#78f0ff');
+      p.px(cx - 4, cy - 1, '#e8fbff');
+      p.px(cx + 5, cy + 2, '#f5a3ff');
+      p.px(cx + 6, cy + 1, '#b97aff');
+    } else if (!isLocked) {
+      p.px(cx + 2, cy - 2, '#c8b8ff');
+      p.px(cx - 6, cy + 2, '#7ce0d6');
+    }
   }
 
   const sprite = p.toSprite(cx, cy);

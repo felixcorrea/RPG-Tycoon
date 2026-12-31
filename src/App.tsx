@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Compass,
   Dices,
+  DoorOpen,
   HelpCircle,
   Minus,
   Plus,
@@ -25,11 +26,13 @@ import {
   addEventQueueItem,
   BANKRUPTCY_DEBT_THRESHOLD,
   castLightningOnMonster,
+  closeAndEmptyPark,
   createInitialGameState,
   DEBT_WARN_CRITICAL_THRESHOLD,
   DEBT_WARN_HIGH_THRESHOLD,
   DEFAULT_MONSTER_SPAWN_CONFIG,
   demolishAt,
+  evacuateParkImmediately,
   expandSector,
   getBuildingDisplayName,
   getDebtRecoveryTips,
@@ -41,6 +44,7 @@ import {
   moveEventQueueItem,
   moveVisitor,
   placeBuilding,
+  placeFloor,
   placeMonster,
   placePath,
   placeSand,
@@ -50,6 +54,7 @@ import {
   renameMonster,
   renamePark,
   renameVisitor,
+  reopenPark,
   resurrectVisitor,
   saveGame,
   setBuildingBannerColor,
@@ -81,6 +86,7 @@ import {
 import { AudioState, MUSIC_TRACKS, sound } from './game/sound';
 import {
   Difficulty,
+  FloorThemeId,
   GameState,
   HeldEntity,
   LightningRollResult,
@@ -93,6 +99,8 @@ import {
 } from './game/types';
 
 function createCenteredCamera(state?: GameState): Camera {
+  const defaultZoom =
+    typeof window !== 'undefined' && window.innerWidth < 640 ? 0.72 : 1.0;
   if (state) {
     const startSector =
       state.sectors.find((s) => s.id === 'inicio') ||
@@ -101,7 +109,7 @@ function createCenteredCamera(state?: GameState): Camera {
       const cx = (startSector.minX + startSector.maxX) / 2;
       const cy = (startSector.minY + startSector.maxY) / 2 + 0.5;
       const center = gridToIso(cx, cy, 0);
-      return { x: center.sx, y: center.sy, zoom: 1.0, rotation: 0 };
+      return { x: center.sx, y: center.sy, zoom: defaultZoom, rotation: 0 };
     }
     const g = state.gatePos || { x: 18, y: 47 };
     const center = gridToIso(g.x, Math.max(0, g.y - 5), 0);
@@ -127,6 +135,7 @@ export default function App() {
   const [activeCategory, setActiveCategory] = useState<DockCategory | null>(null);
   const [selectedBuildId, setSelectedBuildId] = useState<string | null>(null);
   const [selectedMonsterKind, setSelectedMonsterKind] = useState<MonsterKind | null>(null);
+  const [selectedFloor, setSelectedFloor] = useState<FloorThemeId>('sand');
   const [monsterSpawnConfig, setMonsterSpawnConfig] = useState<MonsterSpawnConfig>(
     DEFAULT_MONSTER_SPAWN_CONFIG
   );
@@ -153,6 +162,7 @@ export default function App() {
   const toolRef = useRef<ToolMode>(tool);
   const selectedBuildIdRef = useRef<string | null>(selectedBuildId);
   const selectedMonsterKindRef = useRef<MonsterKind | null>(selectedMonsterKind);
+  const selectedFloorRef = useRef<FloorThemeId>(selectedFloor);
   const monsterSpawnConfigRef = useRef<MonsterSpawnConfig>(monsterSpawnConfig);
   const selectedEntityRef = useRef<SelectedEntity>(selectedEntity);
   const hoverTileRef = useRef<{ x: number; y: number } | null>(null);
@@ -184,6 +194,8 @@ export default function App() {
     paintingWater: false,
     paintingSand: false,
   });
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
 
   useEffect(() => {
     toolRef.current = tool;
@@ -194,6 +206,9 @@ export default function App() {
   useEffect(() => {
     selectedMonsterKindRef.current = selectedMonsterKind;
   }, [selectedMonsterKind]);
+  useEffect(() => {
+    selectedFloorRef.current = selectedFloor;
+  }, [selectedFloor]);
   useEffect(() => {
     monsterSpawnConfigRef.current = monsterSpawnConfig;
   }, [monsterSpawnConfig]);
@@ -283,6 +298,7 @@ export default function App() {
             tool: toolRef.current,
             selectedBuildId: selectedBuildIdRef.current,
             selectedMonsterKind: selectedMonsterKindRef.current,
+            selectedFloor: selectedFloorRef.current,
             monsterSpawnConfig: monsterSpawnConfigRef.current,
             selectedEntity: selectedEntityRef.current,
             hoverTile: hoverTileRef.current,
@@ -378,12 +394,40 @@ export default function App() {
     };
   }, [syncSnapshot, rotateMap]);
 
-  // Pointer interactions on canvas
+  // Pointer interactions on canvas (supports mouse + multi-touch pinch-to-zoom & pan)
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     sound.unlock();
     const canvas = canvasRef.current;
     if (!canvas) return;
-    canvas.setPointerCapture(e.pointerId);
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore capture failures on synthetic events
+    }
+
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    // Second finger initiates pinch-to-zoom & two-finger pan
+    if (pointersRef.current.size === 2) {
+      const pts = Array.from(pointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      pinchRef.current = {
+        dist: Math.max(1, dist),
+        midX: (pts[0].x + pts[1].x) / 2,
+        midY: (pts[0].y + pts[1].y) / 2,
+      };
+      dragRef.current.active = true;
+      dragRef.current.moved = true;
+      dragRef.current.paintingPath = false;
+      dragRef.current.paintingWater = false;
+      dragRef.current.paintingSand = false;
+      return;
+    }
+
+    if (pointersRef.current.size > 2) {
+      dragRef.current.moved = true;
+      return;
+    }
 
     dragRef.current = {
       active: true,
@@ -395,7 +439,7 @@ export default function App() {
       moved: false,
       paintingPath: e.button === 0 && toolRef.current === 'path',
       paintingWater: e.button === 0 && toolRef.current === 'water',
-      paintingSand: e.button === 0 && toolRef.current === 'sand',
+      paintingSand: e.button === 0 && (toolRef.current === 'sand' || toolRef.current === 'floor'),
     };
 
     if (e.button === 0 && toolRef.current === 'path' && stateRef.current.mode === 'PLAYING') {
@@ -410,10 +454,15 @@ export default function App() {
       if (placeWater(stateRef.current, tile.x, tile.y)) {
         syncSnapshot();
       }
-    } else if (e.button === 0 && toolRef.current === 'sand' && stateRef.current.mode === 'PLAYING') {
+    } else if (
+      e.button === 0 &&
+      (toolRef.current === 'sand' || toolRef.current === 'floor') &&
+      stateRef.current.mode === 'PLAYING'
+    ) {
       const rect = canvas.getBoundingClientRect();
       const tile = screenToGrid(e.clientX, e.clientY, rect, cameraRef.current);
-      if (placeSand(stateRef.current, tile.x, tile.y)) {
+      const targetFloor: FloorThemeId = toolRef.current === 'sand' ? 'sand' : selectedFloorRef.current;
+      if (placeFloor(stateRef.current, tile.x, tile.y, targetFloor)) {
         syncSnapshot();
       }
     }
@@ -422,6 +471,27 @@ export default function App() {
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    if (pointersRef.current.has(e.pointerId)) {
+      pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    // Active pinch gesture
+    if (pointersRef.current.size >= 2) {
+      const pts = Array.from(pointersRef.current.values());
+      const dist = Math.max(1, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+      const midX = (pts[0].x + pts[1].x) / 2;
+      const midY = (pts[0].y + pts[1].y) / 2;
+      if (pinchRef.current) {
+        const scale = dist / pinchRef.current.dist;
+        cameraRef.current.zoom = Math.max(0.28, Math.min(2.1, cameraRef.current.zoom * scale));
+        cameraRef.current.x -= (midX - pinchRef.current.midX) / cameraRef.current.zoom;
+        cameraRef.current.y -= (midY - pinchRef.current.midY) / cameraRef.current.zoom;
+      }
+      pinchRef.current = { dist, midX, midY };
+      dragRef.current.moved = true;
+      return;
+    }
+
     const rect = canvas.getBoundingClientRect();
     const pick = pickEntityAtScreen(e.clientX, e.clientY, rect, cameraRef.current, stateRef.current);
     hoverTileRef.current = pick.tile;
@@ -436,7 +506,8 @@ export default function App() {
     const dy = e.clientY - drag.lastY;
     drag.lastX = e.clientX;
     drag.lastY = e.clientY;
-    if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > 6) {
+    const moveThreshold = e.pointerType === 'touch' ? 12 : 6;
+    if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > moveThreshold) {
       drag.moved = true;
     }
 
@@ -453,7 +524,8 @@ export default function App() {
       return;
     }
     if (drag.paintingSand && stateRef.current.mode === 'PLAYING') {
-      if (placeSand(stateRef.current, pick.tile.x, pick.tile.y)) {
+      const targetFloor: FloorThemeId = toolRef.current === 'sand' ? 'sand' : selectedFloorRef.current;
+      if (placeFloor(stateRef.current, pick.tile.x, pick.tile.y, targetFloor)) {
         syncSnapshot();
       }
       return;
@@ -466,15 +538,43 @@ export default function App() {
     }
   };
 
+  const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    pointersRef.current.delete(e.pointerId);
+    if (pointersRef.current.size < 2) {
+      pinchRef.current = null;
+    }
+    if (pointersRef.current.size === 0) {
+      const drag = dragRef.current;
+      drag.active = false;
+      drag.paintingPath = false;
+      drag.paintingWater = false;
+      drag.paintingSand = false;
+    }
+  };
+
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
+    pointersRef.current.delete(e.pointerId);
+    if (pointersRef.current.size < 2) {
+      pinchRef.current = null;
+    }
+    if (pointersRef.current.size > 0) {
+      // Another finger is still down; keep moved=true to prevent accidental tap
+      const remaining = Array.from(pointersRef.current.values())[0];
+      dragRef.current.lastX = remaining.x;
+      dragRef.current.lastY = remaining.y;
+      dragRef.current.moved = true;
+      return;
+    }
     if (!canvas) return;
     const drag = dragRef.current;
+    const wasMoved = drag.moved;
     drag.active = false;
     drag.paintingPath = false;
     drag.paintingWater = false;
+    drag.paintingSand = false;
 
-    if (drag.moved || e.button !== 0 || stateRef.current.mode !== 'PLAYING') return;
+    if (wasMoved || e.button !== 0 || stateRef.current.mode !== 'PLAYING') return;
 
     const rect = canvas.getBoundingClientRect();
     const s = stateRef.current;
@@ -536,8 +636,9 @@ export default function App() {
       return;
     }
 
-    if (toolRef.current === 'sand') {
-      if (placeSand(s, x, y)) {
+    if (toolRef.current === 'sand' || toolRef.current === 'floor') {
+      const targetFloor: FloorThemeId = toolRef.current === 'sand' ? 'sand' : selectedFloorRef.current;
+      if (placeFloor(s, x, y, targetFloor)) {
         syncSnapshot();
       }
       return;
@@ -992,7 +1093,7 @@ export default function App() {
   const cursorClass =
     tool === 'build'
       ? 'cursor-crosshair'
-      : tool === 'path' || tool === 'water' || tool === 'sand'
+      : tool === 'path' || tool === 'water' || tool === 'sand' || tool === 'floor'
       ? 'cursor-cell'
       : tool === 'demolish'
       ? 'cursor-not-allowed'
@@ -1010,10 +1111,11 @@ export default function App() {
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onPointerLeave={() => {
+        onPointerCancel={handlePointerCancel}
+        onPointerLeave={(e) => {
           hoverTileRef.current = null;
           hoverBuildingIdRef.current = null;
-          dragRef.current.active = false;
+          handlePointerCancel(e);
         }}
         onWheel={handleWheel}
         onContextMenu={(e) => {
@@ -1047,6 +1149,17 @@ export default function App() {
               onRenamePark={handleRenamePark}
               onOpenSaveModal={() => setSaveModalOpen(true)}
               onOpenRatingModal={() => setRatingModalOpen(true)}
+              onToggleParkClosed={() => {
+                if (stateRef.current.parkClosed) {
+                  reopenPark(stateRef.current);
+                  showToast('Parque reaberto! Os dias voltaram a contar.');
+                } else {
+                  closeAndEmptyPark(stateRef.current);
+                  showToast('Parque fechado para reforma — sem gastos, sem manutenção e dias pausados.');
+                }
+                syncSnapshot();
+                saveGame(stateRef.current);
+              }}
               onOpenMenu={() => {
                 setAudioOpen(false);
                 setSaveModalOpen(false);
@@ -1068,12 +1181,48 @@ export default function App() {
               );
               const eventMonsters = s.monsters.filter((m) => m.isEvent || m.isCalamity);
               return (
-                <div className="pointer-events-none px-2.5 pt-2 flex flex-col items-start gap-2">
+                <div className="pointer-events-none px-2 sm:px-2.5 pt-1.5 sm:pt-2 flex flex-col items-start gap-1.5 sm:gap-2">
                   <div
-                    className={`pointer-events-none flex flex-wrap items-center gap-1.5 ${
-                      ledgerOpen ? 'max-w-[calc(100%-380px)] md:max-w-[calc(100%-464px)]' : 'max-w-[calc(100%-64px)]'
+                    className={`pointer-events-none flex flex-wrap items-center gap-1 sm:gap-1.5 ${
+                      ledgerOpen ? 'max-w-[calc(100%-54px)] md:max-w-[calc(100%-464px)]' : 'max-w-[calc(100%-54px)] sm:max-w-[calc(100%-64px)]'
                     }`}
                   >
+                    {snapshot.parkClosed && (
+                      <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold bg-sky-950/95 border border-sky-400 text-sky-100 shadow-lg">
+                        <DoorOpen className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                        <span>
+                          Reforma ativa: sem manutenção, gastos ou dias ·{' '}
+                          {snapshot.evacuatingCount > 0
+                            ? `${snapshot.evacuatingCount} saindo`
+                            : `Parque vazio (${snapshot.closedRosterCount} fora)`}
+                        </span>
+                        {snapshot.evacuatingCount > 0 && (
+                          <button
+                            onClick={() => {
+                              evacuateParkImmediately(stateRef.current);
+                              syncSnapshot();
+                              saveGame(stateRef.current);
+                              showToast('Todos os aventureiros saíram com segurança!');
+                            }}
+                            className="px-2 py-0.5 text-[10.5px] font-bold bg-amber-800 hover:bg-amber-700 border border-amber-400/70 text-amber-100 cursor-pointer"
+                          >
+                            Retirar agora
+                          </button>
+                        )}
+                        <button
+                          onClick={() => {
+                            reopenPark(stateRef.current);
+                            syncSnapshot();
+                            saveGame(stateRef.current);
+                            showToast('Parque reaberto! Os dias voltaram a contar.');
+                          }}
+                          className="px-2 py-0.5 text-[10.5px] font-bold bg-emerald-700 hover:bg-emerald-600 border border-emerald-300 text-white cursor-pointer"
+                        >
+                          Reabrir Parque
+                        </button>
+                      </div>
+                    )}
+
                     {!stateRef.current.tutorialDismissed && (
                       <button
                         onClick={() => setTutorialOpen((o) => !o)}
@@ -1170,7 +1319,7 @@ export default function App() {
 
                   {/* Collapsible In-Park Guided Tutorial stacked below alerts */}
                   {tutorialOpen && !stateRef.current.tutorialDismissed && !selectedEntity && !ledgerOpen && (
-                    <div className="pointer-events-auto w-[280px] max-w-[calc(100vw-24px)] wood-panel p-2.5 text-[11px] text-[#f3e3c3] shadow-xl">
+                    <div className="pointer-events-auto w-[280px] max-w-[calc(100vw-24px)] max-h-[55dvh] overflow-y-auto wood-panel p-2.5 text-[11px] text-[#f3e3c3] shadow-xl">
                       <div className="flex items-center justify-between border-b border-[#6e5232] pb-1.5 mb-2">
                         <div className="flex items-center gap-1.5 font-bold text-amber-200 text-xs">
                           <HelpCircle className="w-3.5 h-3.5" /> Guia de Sobrevivência
@@ -1251,16 +1400,17 @@ export default function App() {
 
           {/* Camera zoom, rotation & recenter buttons */}
           <div
-            className={`pointer-events-auto fixed top-[60px] flex flex-col gap-1 z-20 transition-all ${
-              ledgerOpen ? 'right-[372px] md:right-[456px]' : 'right-3'
-            }`}
+            className={`pointer-events-auto fixed top-[96px] lg:top-[60px] flex-col gap-1 z-20 transition-all ${
+              ledgerOpen || selectedEntity || activeCategory ? 'hidden md:flex' : 'flex'
+            } ${ledgerOpen ? 'md:right-[456px] right-2 sm:right-3' : 'right-2 sm:right-3'}`}
           >
             <button
               onClick={() => {
                 cameraRef.current.zoom = Math.min(2.1, cameraRef.current.zoom * 1.2);
               }}
               title="Aproximar"
-              className="wood-panel p-1.5 text-[#e8d8b7] hover:text-amber-200 cursor-pointer"
+              aria-label="Aproximar câmera"
+              className="wood-panel p-2 sm:p-1.5 text-[#e8d8b7] hover:text-amber-200 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -1269,21 +1419,24 @@ export default function App() {
                 cameraRef.current.zoom = Math.max(0.28, cameraRef.current.zoom * 0.82);
               }}
               title="Afastar"
-              className="wood-panel p-1.5 text-[#e8d8b7] hover:text-amber-200 cursor-pointer"
+              aria-label="Afastar câmera"
+              className="wood-panel p-2 sm:p-1.5 text-[#e8d8b7] hover:text-amber-200 cursor-pointer"
             >
               <Minus className="w-4 h-4" />
             </button>
             <button
               onClick={() => rotateMap(-1)}
               title="Rotacionar mapa à esquerda (Q)"
-              className="wood-panel p-1.5 text-[#e8d8b7] hover:text-amber-200 cursor-pointer"
+              aria-label="Rotacionar mapa à esquerda"
+              className="wood-panel p-2 sm:p-1.5 text-[#e8d8b7] hover:text-amber-200 cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />
             </button>
             <button
               onClick={() => rotateMap(1)}
               title="Rotacionar mapa à direita (E)"
-              className="wood-panel p-1.5 text-[#e8d8b7] hover:text-amber-200 cursor-pointer"
+              aria-label="Rotacionar mapa à direita"
+              className="wood-panel p-2 sm:p-1.5 text-[#e8d8b7] hover:text-amber-200 cursor-pointer"
             >
               <RotateCw className="w-4 h-4" />
             </button>
@@ -1292,7 +1445,8 @@ export default function App() {
                 cameraRef.current = createCenteredCamera(stateRef.current);
               }}
               title="Centralizar parque"
-              className="wood-panel p-1.5 text-[#e8d8b7] hover:text-amber-200 cursor-pointer"
+              aria-label="Centralizar parque"
+              className="wood-panel p-2 sm:p-1.5 text-[#e8d8b7] hover:text-amber-200 cursor-pointer"
             >
               <Compass className="w-4 h-4" />
             </button>
@@ -1380,6 +1534,7 @@ export default function App() {
             activeCategory={activeCategory}
             selectedBuildId={selectedBuildId}
             selectedMonsterKind={selectedMonsterKind}
+            selectedFloor={selectedFloor}
             monsterSpawnConfig={monsterSpawnConfig}
             onSelectTool={(t) => {
               setTool(t);
@@ -1412,20 +1567,28 @@ export default function App() {
               setLedgerOpen(false);
               setTool('build');
             }}
+            onSelectFloor={(floor) => {
+              setSelectedFloor(floor);
+              setSelectedBuildId(null);
+              setSelectedMonsterKind(null);
+              setSelectedEntity(null);
+              setLedgerOpen(false);
+              setTool('floor');
+            }}
             onChangeMonsterSpawnConfig={setMonsterSpawnConfig}
           />
 
           {tool === 'move' && (
-            <div className="pointer-events-none fixed top-24 left-1/2 -translate-x-1/2 z-30 bg-sky-950/90 border border-sky-400/80 px-3.5 py-1 text-[11px] font-semibold text-sky-100">
+            <div className="pointer-events-none fixed top-[96px] lg:top-24 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100vw-24px)] text-center bg-sky-950/90 border border-sky-400/80 px-3 py-1 text-[11px] font-semibold text-sky-100">
               {heldEntity
-                ? 'Segurando item — mova o mouse e clique em um local válido (Esc ou botão direito cancela)'
-                : 'Modo Mover: clique em um aventureiro ou instalação para segurar'}
+                ? 'Segurando item — toque ou clique em um local válido (Esc cancela)'
+                : 'Modo Mover: toque ou clique em um aventureiro ou instalação'}
             </div>
           )}
 
           {/* Dramatic Arcane Lightning d20 Roll Card */}
           {lightningToast && (
-            <div className="pointer-events-auto fixed top-24 left-1/2 -translate-x-1/2 z-50 w-[300px] bg-gradient-to-b from-[#23163b] to-[#130c21] border-2 border-cyan-300 px-4 py-3 text-center shadow-[0_0_28px_rgba(56,189,248,0.45)]">
+            <div className="pointer-events-auto fixed top-[96px] lg:top-24 left-1/2 -translate-x-1/2 z-50 w-[300px] max-w-[calc(100vw-24px)] bg-gradient-to-b from-[#23163b] to-[#130c21] border-2 border-cyan-300 px-4 py-3 text-center shadow-[0_0_28px_rgba(56,189,248,0.45)]">
               <div className="flex items-center justify-center gap-1.5 text-xs font-bold uppercase tracking-wider text-cyan-200 mb-1">
                 <Zap className="w-4 h-4 text-yellow-300" />
                 Raio Arcano Nv.{stateRef.current.lightningLevel || 1}
@@ -1509,8 +1672,8 @@ export default function App() {
               const borderClass =
                 stage >= 3 ? 'border-rose-400' : stage === 2 ? 'border-red-400' : 'border-amber-400';
               return (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-                  <div className={`w-full max-w-md wood-panel border-2 ${borderClass} p-4 text-[#f5e6c8] shadow-2xl`}>
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-4">
+                  <div className={`w-full max-w-md max-h-[90dvh] overflow-y-auto wood-panel border-2 ${borderClass} p-3.5 sm:p-4 text-[#f5e6c8] shadow-2xl`}>
                     <div className="flex items-center gap-2 text-red-300 font-bold text-sm mb-2">
                       <AlertTriangle className="w-5 h-5" />
                       {title}
@@ -1594,8 +1757,8 @@ export default function App() {
 
           {/* Game Over Modal */}
           {snapshot.gameOver && (
-            <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-4">
-              <div className="w-full max-w-md wood-panel border-2 border-rose-500 p-5 text-[#f7ead0] shadow-2xl space-y-3 text-center">
+            <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-3 sm:p-4">
+              <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto wood-panel border-2 border-rose-500 p-4 sm:p-5 text-[#f7ead0] shadow-2xl space-y-3 text-center">
                 <div className="flex items-center justify-center gap-2 text-rose-300 font-display text-2xl font-black">
                   <Skull className="w-7 h-7" />
                   {snapshot.gameOverReason === 'bankruptcy' ? 'FALÊNCIA' : 'FIM DE JOGO'}
@@ -1655,7 +1818,7 @@ export default function App() {
           />
 
           {toast && (
-            <div className="pointer-events-none fixed top-24 left-1/2 -translate-x-1/2 z-40 wood-panel px-4 py-2 text-xs font-medium text-[#f8e6be]">
+            <div className="pointer-events-none fixed top-[96px] lg:top-24 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-24px)] text-center wood-panel px-4 py-2 text-xs font-medium text-[#f8e6be]">
               {toast}
             </div>
           )}
