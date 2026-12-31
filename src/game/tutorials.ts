@@ -1,5 +1,6 @@
 import {
   BUILDINGS,
+  CLASS_INFO,
   GRID_SIZE,
   INITIAL_SECTORS,
 } from './catalog';
@@ -13,6 +14,7 @@ import {
   recalculateParkPrestige,
 } from './engine';
 import {
+  AdventurerClass,
   ExpansionSector,
   GameState,
   TutorialProgressFlags,
@@ -452,21 +454,29 @@ export function createTutorialGameState(id: TutorialScenarioId): {
     placeStarterBuilding(state, 'lanterna', 19, 46);
 
     const party = createParty(state, false);
+    const assignTutorialClass = (v: ReturnType<typeof createVisitor>, cls: AdventurerClass, lvl: number) => {
+      const info = CLASS_INFO[cls];
+      v.tier = 'Aventureiro';
+      v.advClass = cls;
+      v.level = lvl;
+      v.cloakColor = info.color;
+      v.weaponLevel = 2;
+      v.armorLevel = 2;
+      v.weaponName = info.weapons[1];
+      v.armorName = info.armors[1];
+      v.maxHp += 40;
+      v.hp = v.maxHp;
+      v.gold = 220;
+    };
     const h1 = createVisitor(state, 'Aventureiro', party.id, 'Guerreiro', { x: 17, y: 43 });
     const h2 = createVisitor(state, 'Aventureiro', party.id, 'Mago', { x: 19, y: 43 });
     const h3 = createVisitor(state, 'Aventureiro', party.id, 'Sacerdote', { x: 18, y: 44 });
-    for (const h of [h1, h2, h3]) {
-      h.level = Math.max(3, h.level);
-      h.weaponLevel = Math.max(2, h.weaponLevel);
-      h.armorLevel = Math.max(2, h.armorLevel);
-      h.maxHp += 40;
-      h.hp = h.maxHp;
-      h.gold = 220;
-    }
+    assignTutorialClass(h1, 'Guerreiro', 3);
+    assignTutorialClass(h2, 'Mago', 3);
+    assignTutorialClass(h3, 'Sacerdote', 3);
     party.memberIds = [h1.id, h2.id, h3.id];
     const h4 = createVisitor(state, 'Aventureiro', null, 'Atirador', { x: 18, y: 41 });
-    h4.level = Math.max(3, h4.level);
-    h4.hp = h4.maxHp;
+    assignTutorialClass(h4, 'Atirador', 3);
     state.visitors.push(h1, h2, h3, h4);
 
     // Starter wandering Slime so player can click it and test Raio Arcano immediately

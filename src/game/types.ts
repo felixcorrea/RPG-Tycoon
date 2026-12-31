@@ -291,6 +291,11 @@ export interface BuildingDef {
   minReputation?: number;
   isObstacle?: boolean;
   blocksMovement?: boolean;
+  // Finite resource reserves & conversion into medium-difficulty ruined dungeon
+  resourceLimit?: number;
+  resourceUnit?: 'o' | 'm' | 'e';
+  ruinDungeonId?: string;
+  isConvertedRuins?: boolean;
   accentColor: string;
 }
 
@@ -359,6 +364,10 @@ export interface BuildingInstance {
   wildlifeLevel?: number;
   // Universal building merge (1 = base, 2..4 = fused upgraded tiers)
   mergeTier?: number;
+  // Finite resource tracking & ruin conversion
+  resourceExtracted?: number;
+  resourceHalfWarned?: boolean;
+  isConvertedRuins?: boolean;
   // Closed by monster event alert / manual reason
   closedByEvent?: boolean;
   closedReason?: string;
@@ -493,6 +502,8 @@ export interface Visitor {
   cookedMeals: number;
   debtGold: number;
   customTitle?: string;
+  customTitleIsManual?: boolean;
+  earnedTitleRank?: number;
   // Buffs & debuffs
   blessings: Blessing[];
   curses: Curse[];

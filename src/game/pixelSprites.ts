@@ -1630,6 +1630,134 @@ export function getBuildingSprite(defId: string, mergeTier = 1): PixelSprite {
       break;
     }
 
+    case 'ruina_mina_ouro': {
+      const p = new PixelPainter(42, 38);
+      const cx = 21;
+      const cy = 27;
+      // Dark ruined stone & dirt rubble base
+      p.isoDiamond(cx, cy + 1, 16, 8, '#4a433d');
+      p.poly(
+        [
+          [cx - 15, cy - 1],
+          [cx - 13, cy - 12],
+          [cx - 5, cy - 18],
+          [cx + 3, cy - 14],
+          [cx + 12, cy - 11],
+          [cx + 15, cy - 1],
+          [cx + 12, cy + 5],
+          [cx - 11, cy + 5],
+        ],
+        '#4e4742',
+        '#36312d'
+      );
+      p.poly([[cx - 13, cy - 12], [cx - 5, cy - 18], [cx + 3, cy - 14], [cx - 3, cy - 9]], '#695f56');
+      // Collapsed dark gaping cavern entrance
+      p.rect(cx - 7, cy - 10, 14, 12, '#120e0d');
+      // Broken crooked timber beams
+      p.line(cx - 8, cy - 11, cx - 4, cy + 1, '#543820');
+      p.line(cx - 7, cy - 11, cx - 3, cy + 1, '#3d2816');
+      p.line(cx + 8, cy - 11, cx + 6, cy + 1, '#4a311c');
+      p.line(cx - 9, cy - 12, cx + 7, cy - 8, '#5c3c22');
+      p.line(cx - 9, cy - 11, cx + 7, cy - 7, '#3d2614');
+      // Tumbled boulders & cracked rail
+      p.ellipse(cx - 9, cy + 2, 4, 2.5, '#665d54');
+      p.ellipse(cx + 8, cy + 2, 4.5, 2.8, '#575049');
+      p.ellipse(cx + 2, cy + 3, 3, 2, '#696159');
+      p.line(cx - 2, cy + 2, cx + 4, cy + 6, '#5c6066');
+      // Broken overturned cart fragment
+      p.rect(cx - 13, cy - 3, 6, 4, '#47301b');
+      p.px(cx - 11, cy - 2, '#6e5234');
+      // Eerie glowing dungeon eyes inside the collapsed shaft
+      p.px(cx - 2, cy - 5, '#ffaa3b');
+      p.px(cx + 2, cy - 5, '#ffaa3b');
+      p.px(cx - 1, cy - 2, '#c86cff');
+      p.px(cx + 3, cy - 3, '#c86cff');
+      p.outline('#120e0c');
+      sp = p.toSprite(cx, cy);
+      break;
+    }
+
+    case 'bosque_caido': {
+      const p = new PixelPainter(42, 40);
+      const cx = 21;
+      const cy = 28;
+      // Dead mossy soil base
+      p.isoDiamond(cx, cy + 1, 16, 8, '#3f3d30');
+      p.isoDiamond(cx, cy, 13, 6.5, '#2f3326');
+      // Jagged dead tree stumps
+      p.rect(cx - 12, cy - 8, 5, 10, '#47382b');
+      p.rect(cx - 11, cy - 10, 3, 3, '#5c4938');
+      p.rect(cx + 7, cy - 6, 5, 8, '#3d3025');
+      p.px(cx + 9, cy - 8, '#594737');
+      // Hollow twisted root dungeon arch
+      p.poly(
+        [
+          [cx - 10, cy + 1],
+          [cx - 12, cy - 9],
+          [cx - 4, cy - 18],
+          [cx + 4, cy - 17],
+          [cx + 11, cy - 8],
+          [cx + 9, cy + 1],
+        ],
+        '#382b23',
+        '#241b16'
+      );
+      // Blackened cavern mouth beneath twisted roots
+      p.rect(cx - 5, cy - 9, 10, 10, '#10140f');
+      // Eerie sickly emerald/amber glow from inside
+      p.px(cx - 2, cy - 5, '#86e85b');
+      p.px(cx + 2, cy - 4, '#86e85b');
+      p.px(cx, cy - 2, '#d8ff78');
+      // Fallen dead trunk across front-left
+      p.line(cx - 15, cy + 2, cx - 2, cy + 5, '#4d3b2c');
+      p.line(cx - 15, cy + 1, cx - 2, cy + 4, '#664f3b');
+      // Dead thorny brambles & violet corruption spores
+      p.line(cx - 7, cy - 15, cx - 13, cy - 20, '#362721');
+      p.line(cx + 4, cy - 16, cx + 11, cy - 22, '#362721');
+      p.px(cx - 12, cy - 19, '#9f63d6');
+      p.px(cx + 10, cy - 21, '#9f63d6');
+      p.px(cx + 5, cy + 2, '#739e48');
+      p.outline('#12100d');
+      sp = p.toSprite(cx, cy);
+      break;
+    }
+
+    case 'canalizador_corrompido': {
+      const p = new PixelPainter(40, 44);
+      const cx = 20;
+      const cy = 33;
+      // Cracked darkened stone pedestal
+      p.isoDiamond(cx, cy + 1, 15, 7.5, '#3b2b3d');
+      p.isoBox(cx, cy, 12, 6, 4, '#544159', '#3f3045', '#2a1f30');
+      // Corrupted crimson/magenta fissure circle
+      p.isoDiamond(cx, cy - 4, 9, 4.5, '#1a0c1f');
+      p.isoDiamond(cx, cy - 4, 7, 3.5, '#992266');
+      p.isoDiamond(cx, cy - 4, 4, 2, '#ff4fa3');
+      // Bent broken brass pylons
+      p.rect(cx - 10, cy - 9, 2, 7, '#7a5d2e');
+      p.px(cx - 11, cy - 10, '#ff4fa3');
+      p.rect(cx + 8, cy - 8, 2, 6, '#694e26');
+      p.px(cx + 9, cy - 9, '#ff4fa3');
+      // Tilted shattered obsidian crystal
+      p.poly([[cx + 3, cy - 30], [cx - 4, cy - 18], [cx - 1, cy - 8]], '#4a1b4f');
+      p.poly([[cx + 3, cy - 30], [cx + 8, cy - 18], [cx - 1, cy - 8]], '#2d0f33');
+      // Unstable glowing magenta crack splitting the obelisk
+      p.line(cx + 2, cy - 26, cx - 1, cy - 18, '#ff4fa3');
+      p.line(cx - 1, cy - 18, cx + 2, cy - 12, '#ff4fa3');
+      p.px(cx, cy - 19, '#ffd6ec');
+      // Floating broken shards around pedestal
+      p.rect(cx - 11, cy - 19, 3, 4, '#5e1f5e');
+      p.px(cx - 10, cy - 18, '#ff4fa3');
+      p.rect(cx + 10, cy - 22, 3, 3, '#4a184f');
+      p.px(cx + 11, cy - 21, '#ff7bc2');
+      // Fallen crystal debris
+      p.rect(cx - 7, cy + 2, 3, 2, '#7d205a');
+      p.rect(cx + 5, cy + 1, 4, 2, '#3d1545');
+      p.outline('#140817');
+      sp = p.toSprite(cx, cy);
+      break;
+    }
+
     case 'cacto': {
       const p = new PixelPainter(22, 28);
       const cx = 11;

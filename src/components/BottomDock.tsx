@@ -11,6 +11,7 @@ import {
   Pickaxe,
   Shield,
   Skull,
+  Sparkles,
   Store,
   Swords,
   Tent,
@@ -394,12 +395,9 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                     </div>
                   </div>
                   <div className="mt-2 pt-1.5 border-t border-amber-500/15 text-[10.5px] font-mono-num">
-                    <span className={`inline-flex items-center gap-1 ${affordable ? 'text-[#f0cc75]' : 'text-rose-300'}`}>
-                      <GoldAmount value={cost.gold} iconClassName="w-3 h-3 text-amber-400" />
-                      <span>
-                        {cost.materials > 0 ? ` · ${cost.materials}m` : ''}
-                        {cost.essence > 0 ? ` · ${cost.essence}e` : ''}
-                      </span>
+                    <span className={`inline-flex items-center gap-1 font-semibold ${affordable ? 'text-purple-200' : 'text-rose-300'}`}>
+                      <Sparkles className={`w-3 h-3 ${affordable ? 'text-purple-400' : 'text-rose-400'}`} />
+                      <span>{cost.essence} Essência</span>
                     </span>
                   </div>
                 </button>

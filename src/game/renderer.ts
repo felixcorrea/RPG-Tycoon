@@ -492,6 +492,24 @@ function drawBuildingAnimatedOverlay(
       ctx.fillStyle = 'rgba(142, 245, 255, 0.5)';
       ctx.fillRect(sx - 1, cy + 8, 2, 16);
     }
+  } else if (b.defId === 'ruina_mina_ouro') {
+    if (Math.floor(t * 2.4 + b.x) % 2 === 0) {
+      ctx.fillStyle = '#ffae3d';
+      ctx.fillRect(sx - 4, sy - 10, 2, 2);
+      ctx.fillRect(sx + 2, sy - 10, 2, 2);
+    }
+  } else if (b.defId === 'bosque_caido') {
+    const oy = Math.round(Math.sin(t * 2.1 + b.x) * 3);
+    ctx.fillStyle = '#a3e65c';
+    ctx.fillRect(sx - 10, sy - 22 + oy, 2, 2);
+    ctx.fillStyle = '#c084fc';
+    ctx.fillRect(sx + 8, sy - 26 - oy, 2, 2);
+  } else if (b.defId === 'canalizador_corrompido') {
+    const bob = Math.round(Math.sin(t * 5.2 + b.x) * 3);
+    ctx.fillStyle = Math.floor(t * 4 + b.x) % 2 === 0 ? '#ff4fa3' : '#ffd1e8';
+    ctx.fillRect(sx + 2, sy - 58 + bob, 4, 4);
+    ctx.fillStyle = 'rgba(255, 79, 163, 0.45)';
+    ctx.fillRect(sx - 1, sy - 42, 2, 12);
   } else if (b.defId === 'cemiterio') {
     const deadCount = state.visitors.filter((v) => !v.alive).length;
     if (deadCount > 0) {

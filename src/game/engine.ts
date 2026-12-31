@@ -334,6 +334,18 @@ export function setVisitorTitle(state: GameState, visitorId: string, title: stri
   if (!v) return false;
   const trimmed = title.trim().slice(0, 28);
   v.customTitle = trimmed.length > 0 ? trimmed : undefined;
+  v.customTitleIsManual = trimmed.length > 0;
+  return true;
+}
+
+function grantEarnedTitle(state: GameState, v: Visitor, title: string, rank: number): boolean {
+  if (v.customTitleIsManual) return false;
+  const curRank = v.earnedTitleRank || 0;
+  if (rank <= curRank && v.customTitle) return false;
+  v.customTitle = title;
+  v.earnedTitleRank = rank;
+  addLog(state, 'legend', `${v.name} conquistou o título «${title}»!`, v.id, 'visitor');
+  addFloat(state, v.x, v.y - 0.25, `«${title}»`, '#ffd86b', 48);
   return true;
 }
 
@@ -395,6 +407,22 @@ export function getWorkWage(b: BuildingInstance): number {
   return b.woodWage ?? def?.defaultWorkWage ?? def?.defaultWoodWage ?? 16;
 }
 
+export function getBuildingResourceLimit(def?: BuildingDef | null, mergeTier = 1): number {
+  if (!def?.resourceLimit) return 0;
+  return Math.round(def.resourceLimit * (1 + (Math.max(1, mergeTier) - 1) * 0.75));
+}
+
+export function getBuildingResourceExtracted(b: BuildingInstance, def?: BuildingDef | null): number {
+  if (!def?.resourceLimit) return 0;
+  if (typeof b.resourceExtracted === 'number' && Number.isFinite(b.resourceExtracted)) {
+    return Math.max(0, b.resourceExtracted);
+  }
+  if (def.resourceUnit === 'o') return Math.max(0, b.totalProducedGold || 0);
+  if (def.resourceUnit === 'm') return Math.max(0, b.totalProducedMaterials || b.woodGathered || 0);
+  if (def.resourceUnit === 'e') return Math.max(0, b.totalProducedEssence || 0);
+  return 0;
+}
+
 export function getBuildingEffectiveStats(state: GameState, b: BuildingInstance) {
   const def = BUILDINGS[b.defId];
   const mergeTier = Math.max(1, Math.min(4, b.mergeTier || 1));
@@ -409,20 +437,48 @@ export function getBuildingEffectiveStats(state: GameState, b: BuildingInstance)
       ? Math.round((baseUpkeep * (1 + (mergeTier - 1) * 0.55) + wildlifeLevel * 3) * diffMult)
       : 0;
   const baseCap = def?.capacity || 1;
-  const capacity = baseCap + (mergeTier - 1) * Math.max(1, Math.ceil(baseCap * 0.6));
-  const yieldMult = 1 + (mergeTier - 1) * 0.75;
-  const woodYield = def?.woodYield ? Math.round(def.woodYield * yieldMult) : 0;
-  const workGoldYield = def?.workGoldYield ? Math.round(def.workGoldYield * yieldMult) : 0;
-  const workMaterialsYield = def?.workMaterialsYield
-    ? Math.round(def.workMaterialsYield * yieldMult)
-    : woodYield;
-  const workEssenceYield = def?.workEssenceYield
-    ? Math.max(def.workEssenceYield, Math.round(def.workEssenceYield * yieldMult))
-    : 0;
+  const fullCapacity = baseCap + (mergeTier - 1) * Math.max(1, Math.ceil(baseCap * 0.6));
+
+  // Finite resource reserve tracking (mina_ouro, bosque, canalizador_arcano)
+  const resourceLimit = getBuildingResourceLimit(def, mergeTier);
+  const resourceUnit = def?.resourceUnit;
+  const resourceExtracted = resourceLimit > 0 ? Math.min(resourceLimit, getBuildingResourceExtracted(b, def)) : 0;
+  const resourceRemaining = resourceLimit > 0 ? Math.max(0, resourceLimit - resourceExtracted) : 0;
+  const resourceRemainingRatio = resourceLimit > 0 ? clamp(resourceRemaining / resourceLimit, 0, 1) : 1;
+
+  // Productivity falls by reducing simultaneous workers as the reserve nears depletion!
+  const capacity =
+    resourceLimit > 0
+      ? resourceRemainingRatio <= 0.25
+        ? 1
+        : resourceRemainingRatio <= 0.5
+        ? Math.max(1, Math.ceil(fullCapacity * 0.5))
+        : fullCapacity
+      : fullCapacity;
+
   const workSite = isWorkBuilding(def);
   const fairWage = getFairWage(def);
   const workWage = getWorkWage(b);
   const isLowWage = workSite && b.isOpen && workWage < fairWage;
+  const yieldMult = 1 + (mergeTier - 1) * 0.75;
+  const isDoubleWood = b.defId === 'bosque';
+  const isDoubleEssence = b.defId === 'canalizador_arcano';
+  const woodYield = isDoubleWood
+    ? Math.max(0, workWage * 2)
+    : def?.woodYield
+    ? Math.round(def.woodYield * yieldMult)
+    : 0;
+  const workGoldYield = def?.workGoldYield ? Math.round(def.workGoldYield * yieldMult) : 0;
+  const workMaterialsYield = isDoubleWood
+    ? Math.max(0, workWage * 2)
+    : def?.workMaterialsYield
+    ? Math.round(def.workMaterialsYield * yieldMult)
+    : woodYield;
+  const workEssenceYield = isDoubleEssence
+    ? Math.max(0, workWage * 2)
+    : def?.workEssenceYield
+    ? Math.max(def.workEssenceYield, Math.round(def.workEssenceYield * yieldMult))
+    : 0;
   // Sem ganho passivo de ouro: todo ouro vem de cobranças ou trabalho remunerado!
   const passiveGold = 0;
   const passiveMaterials = def?.passiveMaterials
@@ -453,6 +509,12 @@ export function getBuildingEffectiveStats(state: GameState, b: BuildingInstance)
     wildlifeLevel,
     upkeepPerDay,
     capacity,
+    fullCapacity,
+    resourceLimit,
+    resourceExtracted,
+    resourceRemaining,
+    resourceRemainingRatio,
+    resourceUnit,
     woodYield,
     isWorkBuilding: workSite,
     workWage,
@@ -521,7 +583,7 @@ export function upgradeWildlifeBuilding(
 
 export function findMergeCandidate(state: GameState, b: BuildingInstance): BuildingInstance | null {
   const def = BUILDINGS[b.defId];
-  if (!def || def.isSpecial || def.category === 'decor') return null;
+  if (!def || def.isSpecial || def.category === 'decor' || def.isConvertedRuins || b.isConvertedRuins) return null;
   const myTier = b.mergeTier || 1;
   if (myTier >= 4) return null;
   const dirs = [
@@ -534,7 +596,7 @@ export function findMergeCandidate(state: GameState, b: BuildingInstance): Build
     const t = state.tiles[b.y + dy]?.[b.x + dx];
     if (!t?.buildingId) continue;
     const other = state.buildings.find((x) => x.id === t.buildingId);
-    if (!other || other.id === b.id) continue;
+    if (!other || other.id === b.id || other.isConvertedRuins) continue;
     if (other.defId === b.defId && (other.mergeTier || 1) < 4) {
       return other;
     }
@@ -553,10 +615,13 @@ export function mergeBuildings(
   if (!def || def.isSpecial || def.category === 'decor') {
     return { ok: false, message: 'Árvores e decorações não podem ser fundidas ou evoluídas.' };
   }
+  if (def.isConvertedRuins || target.isConvertedRuins) {
+    return { ok: false, message: 'Ruínas de recursos esgotados não podem ser expandidas nem fundidas.' };
+  }
   const source = sourceId
     ? state.buildings.find((x) => x.id === sourceId)
     : findMergeCandidate(state, target);
-  if (!source || source.id === target.id || source.defId !== target.defId) {
+  if (!source || source.id === target.id || source.defId !== target.defId || source.isConvertedRuins) {
     return { ok: false, message: 'Nenhuma construção idêntica adjacente disponível para fundir.' };
   }
   const tTier = target.mergeTier || 1;
@@ -564,6 +629,18 @@ export function mergeBuildings(
   if (tTier >= 4) return { ok: false, message: 'Esta construção já está no nível máximo de fusão (Nv.4).' };
 
   const newTier = Math.min(4, Math.max(tTier, sTier) + 1);
+  // Preserve exact proportional resource extraction when expanding/merging finite resource sites
+  if (def.resourceLimit) {
+    const tLim = getBuildingResourceLimit(def, tTier);
+    const sLim = getBuildingResourceLimit(def, sTier);
+    const tExt = Math.min(tLim, getBuildingResourceExtracted(target, def));
+    const sExt = Math.min(sLim, getBuildingResourceExtracted(source, def));
+    const ratio = tLim + sLim > 0 ? clamp((tExt + sExt) / (tLim + sLim), 0, 0.99) : 0;
+    const newLimit = getBuildingResourceLimit(def, newTier);
+    target.resourceExtracted = Math.round(newLimit * ratio);
+    target.resourceHalfWarned = ratio >= 0.5;
+  }
+
   target.mergeTier = newTier;
   target.totalVisits += source.totalVisits;
   target.totalRevenue += source.totalRevenue;
@@ -647,6 +724,9 @@ export function upgradeDungeon(
   if (!b) return { ok: false, message: 'Masmorra não encontrada.' };
   const def = BUILDINGS[b.defId];
   if (!def || def.category !== 'dungeon') return { ok: false, message: 'Não é uma masmorra.' };
+  if (def.isConvertedRuins || b.isConvertedRuins) {
+    return { ok: false, message: 'Esta ruína de recursos esgotados não pode ser expandida nem melhorada.' };
+  }
   const costs = getDungeonUpgradeCosts(b);
   const cost = costs[kind];
   if (!canAfford(state.resources, cost)) {
@@ -777,12 +857,12 @@ export function setWoodWage(state: GameState, buildingId: string, wage: number):
   return true;
 }
 
-export function getWoodInterestLabel(wage: number, fairWage = 14): string {
+export function getWoodInterestLabel(wage: number, fairWage = 10): string {
   if (wage <= 0) return 'Sem pagamento! Heróis recusam e reputação cai.';
-  if (wage < Math.round(fairWage * 0.6)) return `Salário muito baixo (justo: ${fairWage}o) · forte insatisfação e queda na reputação.`;
+  if (wage < Math.round(fairWage * 0.6)) return `Salário injusto (${wage}o vs justo ${fairWage}o) · baixa procura e queda na reputação.`;
   if (wage < fairWage) return `Abaixo do justo (${fairWage}o) · leve insatisfação e penalidade na reputação.`;
-  if (wage < fairWage + 8) return `Salário justo (${fairWage}o+) · atrai iniciantes e heróis sem ouro.`;
-  return 'Salário generoso · alta procura e bom humor dos trabalhadores!';
+  if (wage <= fairWage + 6) return `Salário justo (${fairWage}o+) · bom equilíbrio entre custo e atração.`;
+  return 'Salário excelente · alta procura e ótimo humor dos trabalhadores!';
 }
 
 export function getDungeonUnlockStatus(
@@ -1005,9 +1085,9 @@ export function placeStarterBuilding(state: GameState, defId: string, x: number,
 
 export function createVisitor(
   state: GameState,
-  tier: AdventurerTier,
+  _tier: AdventurerTier,
   partyId: string | null,
-  preferredClass?: AdventurerClass,
+  _preferredClass?: AdventurerClass,
   spawnAt?: { x: number; y: number }
 ): Visitor {
   const gender = pick(GENDERS);
@@ -1016,37 +1096,20 @@ export function createVisitor(
   const skinColor = pick(RACE_SKIN_COLORS[race]);
   const hairColor = pick(HAIR_COLORS);
 
-  const isApprentice = tier === 'Aprendiz';
-  const isLegend = tier === 'Lenda Viva';
-
-  const advClass: AdventurerClass = isApprentice
-    ? 'Sem Classe'
-    : preferredClass || pick(PLAYABLE_CLASSES);
+  // Every new visitor starts at level 1, classless, with no unearned titles/renown/prestige.
+  const tier: AdventurerTier = 'Aprendiz';
+  const advClass: AdventurerClass = 'Sem Classe';
   const classInfo = CLASS_INFO[advClass];
-
-  const level = isApprentice
-    ? 1
-    : isLegend
-    ? Math.floor(randRange(8, 12))
-    : Math.floor(randRange(2, 6));
-
-  const weaponLevel = isApprentice ? 1 : isLegend ? 3 : Math.random() < 0.45 ? 2 : 1;
-  const armorLevel = isApprentice ? 1 : isLegend ? 3 : Math.random() < 0.35 ? 2 : 1;
-  const mountLevel = isLegend ? (Math.random() < 0.55 ? 4 : 3) : Math.random() < 0.25 && !isApprentice ? 1 : 0;
+  const level = 1;
+  const weaponLevel = 1;
+  const armorLevel = 1;
+  const mountLevel = 0;
 
   const attributes = rollAttributes3d6();
   const conMod = getAttrMod(attributes.constituicao);
-  const maxHp = Math.max(30, 40 + level * 13 + conMod * 5 + (classInfo.role === 'tank' ? 16 : 0) + armorLevel * 7);
-  const gold = isApprentice
-    ? Math.floor(randRange(75, 130))
-    : isLegend
-    ? Math.floor(randRange(380, 680))
-    : Math.floor(randRange(165, 290));
-  const prestige = isApprentice
-    ? Math.floor(randRange(0, 12))
-    : isLegend
-    ? Math.floor(randRange(260, 520))
-    : Math.floor(randRange(35, 120));
+  const maxHp = Math.max(30, 40 + level * 13 + conMod * 5 + armorLevel * 7);
+  const gold = Math.floor(randRange(75, 130));
+  const prestige = 0;
 
   const pos = spawnAt || { x: state.gatePos.x, y: state.gatePos.y - 1 };
 
@@ -1059,7 +1122,7 @@ export function createVisitor(
     advClass,
     level,
     xp: 0,
-    xpToNext: level * 90,
+    xpToNext: 90,
     hp: maxHp,
     maxHp,
     energy: Math.floor(randRange(72, 100)),
@@ -1068,35 +1131,36 @@ export function createVisitor(
     gold,
     prestige,
     weaponLevel,
-    weaponName: classInfo.weapons[Math.min(weaponLevel - 1, classInfo.weapons.length - 1)],
+    weaponName: classInfo.weapons[0],
     armorLevel,
-    armorName: classInfo.armors[Math.min(armorLevel - 1, classInfo.armors.length - 1)],
+    armorName: classInfo.armors[0],
     mountLevel,
     mountName: MOUNT_NAMES[mountLevel],
-    potions: isApprentice ? 1 : isLegend ? 3 : 1 + Math.floor(Math.random() * 2),
+    potions: 1,
     attributes,
     diceRolls: [],
     statGear: [],
-    hasFishingRod: Math.random() < (advClass === 'Caçador' ? 0.65 : 0.16),
+    hasFishingRod: Math.random() < 0.16,
     rawMeat: 0,
-    cookedMeals: Math.random() < 0.25 ? 1 : 0,
+    cookedMeals: Math.random() < 0.2 ? 1 : 0,
     debtGold: 0,
-    blessings: isLegend
-      ? [{ deity: 'solaris', name: 'Bênção Solar', powerBonus: 0.14, defenseBonus: 0.12, expiresAtDay: state.day + 4 }]
-      : [],
+    customTitle: undefined,
+    customTitleIsManual: false,
+    earnedTitleRank: 0,
+    blessings: [],
     curses: [],
     alive: true,
     resurrectionCount: 0,
     diedAtDay: null,
     deathCause: null,
     deathBuildingId: null,
-    dungeonsCleared: isLegend ? Math.floor(randRange(6, 14)) : isApprentice ? 0 : Math.floor(randRange(0, 3)),
-    questsCompleted: isLegend ? Math.floor(randRange(10, 22)) : Math.floor(randRange(0, 4)),
+    dungeonsCleared: 0,
+    questsCompleted: 0,
     monstersDefeated: 0,
     animalsHunted: 0,
     duelsWon: 0,
     duelsLost: 0,
-    renown: isLegend ? Math.floor(randRange(18, 45)) : 0,
+    renown: 0,
     faction:
       (partyId ? state.parties.find((p) => p.id === partyId)?.faction : undefined) ||
       pickFactionForClass(advClass),
@@ -1117,20 +1181,16 @@ export function createVisitor(
     targetBuildingId: null,
     activityTimer: 0,
     activityLabel: spawnAt ? 'Explorando o vale' : 'Chegando ao parque',
-    desireLabel: 'Explorar o vale',
+    desireLabel: 'Treinar e ganhar classe',
     waitTimer: 0,
     questTimer: 0,
     raidGroupIds: [],
     lastCampId: null,
-    thoughtIcon: isLegend ? 'crown' : null,
-    thoughtIconTimer: isLegend ? 5 : 0,
+    thoughtIcon: null,
+    thoughtIconTimer: 0,
     thoughts: [
       {
-        text: isApprentice
-          ? 'Cheguei para treinar e descobrir minha vocação!'
-          : isLegend
-          ? 'Busco uma masmorra digna de minha lenda!'
-          : 'Bom lugar para acampar, equipar e buscar glória.',
+        text: 'Cheguei no nível 1 para trabalhar, treinar e conquistar minha classe!',
         day: state.day,
       },
     ],
@@ -1542,24 +1602,24 @@ export function createInitialGameState(difficulty: Difficulty = 'normal'): GameS
   starterParty.campBuildingId = campFire?.id || null;
 
   if (diff.minimalStart) {
-    // Lean crew that immediately works the gold mine & bosque while surviving chaos
-    const h1 = createVisitor(state, 'Aventureiro', starterParty.id, 'Guerreiro', { x: 18, y: 43 });
-    const h2 = createVisitor(state, 'Aventureiro', starterParty.id, 'Atirador', { x: 19, y: 43 });
+    // Lean rookie crew that starts at level 1, classless
+    const h1 = createVisitor(state, 'Aprendiz', starterParty.id, 'Sem Classe', { x: 18, y: 43 });
+    const h2 = createVisitor(state, 'Aprendiz', starterParty.id, 'Sem Classe', { x: 19, y: 43 });
     starterParty.memberIds = [h1.id, h2.id];
     const w1 = createVisitor(state, 'Aprendiz', null, 'Sem Classe', { x: 17, y: 42 });
     const w2 = createVisitor(state, 'Aprendiz', null, 'Sem Classe', { x: 21, y: 42 });
     state.visitors.push(h1, h2, w1, w2);
   } else {
-    const p1 = createVisitor(state, 'Aventureiro', starterParty.id, 'Guerreiro', { x: 18, y: 43 });
-    const p2 = createVisitor(state, 'Aventureiro', starterParty.id, 'Mago', { x: 17, y: 43 });
-    const p3 = createVisitor(state, 'Aventureiro', starterParty.id, 'Sacerdote', { x: 19, y: 43 });
+    const p1 = createVisitor(state, 'Aprendiz', starterParty.id, 'Sem Classe', { x: 18, y: 43 });
+    const p2 = createVisitor(state, 'Aprendiz', starterParty.id, 'Sem Classe', { x: 17, y: 43 });
+    const p3 = createVisitor(state, 'Aprendiz', starterParty.id, 'Sem Classe', { x: 19, y: 43 });
     starterParty.memberIds = [p1.id, p2.id, p3.id];
     state.visitors.push(p1, p2, p3);
 
     const a1 = createVisitor(state, 'Aprendiz', null, 'Sem Classe', { x: 18, y: 45 });
     const a2 = createVisitor(state, 'Aprendiz', null, 'Sem Classe', { x: 15, y: 43 });
-    const s1 = createVisitor(state, 'Aventureiro', null, 'Atirador', { x: 18, y: 39 });
-    const s2 = createVisitor(state, 'Aventureiro', null, 'Ladrão', { x: 16, y: 39 });
+    const s1 = createVisitor(state, 'Aprendiz', null, 'Sem Classe', { x: 18, y: 39 });
+    const s2 = createVisitor(state, 'Aprendiz', null, 'Sem Classe', { x: 16, y: 39 });
     state.visitors.push(a1, a2, s1, s2);
   }
 
@@ -2461,12 +2521,39 @@ function getVisitorPower(v: Visitor): number {
   return Math.max(8, power * blessingMult * curseMult * energyMult * hungerPenalty * factionMult);
 }
 
-function isMonsterAppropriateForVisitor(v: Visitor, m: MonsterUnit): boolean {
-  if (m.isCalamity) {
-    return v.tier === 'Lenda Viva' || v.level >= 7;
+function getMonsterInterest(
+  v: Visitor,
+  m: MonsterUnit,
+  dist: number
+): { interested: boolean; canApproach: boolean; score: number } {
+  const effectiveLevel = m.level + (m.isCalamity ? 2 : 0);
+  const gap = effectiveLevel - v.level;
+
+  if (gap > 0) {
+    // Stronger monster: never proactively seek or cross the map to suicide.
+    // Interest only exists when very close (proximity encounter/self-defense).
+    const maxDefenseDist = gap <= 2 ? 2.2 : 1.35;
+    const isClose = dist <= maxDefenseDist;
+    return {
+      interested: isClose,
+      canApproach: false,
+      score: isClose ? Math.max(1, 14 - gap * 4) : 0,
+    };
   }
-  const maxAllowedLevel = v.tier === 'Aprendiz' ? 2 : v.level + 3;
-  return m.level <= maxAllowedLevel;
+
+  // Hero level >= effective monster level: willing to approach and fight,
+  // with interest increasing as the hero's level advantage grows.
+  const advantage = v.level - effectiveLevel;
+  const maxNoticeDist = Math.min(28, 9 + advantage * 3);
+  const canApproach = dist <= maxNoticeDist;
+  const score = canApproach
+    ? 40 + advantage * 18 + (m.isEvent ? 16 : 0) - dist * 1.4
+    : 0;
+  return {
+    interested: canApproach,
+    canApproach,
+    score,
+  };
 }
 
 // =========================================================================
@@ -2547,21 +2634,22 @@ export function getMonsterSpawnCost(kind: MonsterKind, config?: MonsterSpawnConf
   const def = MONSTER_DEFS[kind];
   const cfg = config || DEFAULT_MONSTER_SPAWN_CONFIG;
   const safeLevelBonus = Math.max(0, Math.floor(cfg.levelBonus || 0));
+  const effLevel = Math.max(1, def.baseLevel + safeLevelBonus);
   const effPack = def.isCalamity ? 1 : Math.max(1, Math.floor(cfg.packSize || 1));
   const safeWeapon = Math.max(1, Math.floor(cfg.weaponLevel || 1));
   const safeArmor = Math.max(1, Math.floor(cfg.armorLevel || 1));
-  const lvlGold = safeLevelBonus * 10;
-  const lvlEss = Math.floor(safeLevelBonus / 4);
-  const packGold = (effPack - 1) * 32;
-  const packEss = Math.floor((effPack - 1) / 2);
   const gearSteps = safeWeapon - 1 + (safeArmor - 1);
-  const gearGold = gearSteps * 28;
-  const gearMat = Math.ceil(gearSteps * 0.5);
-  const gearEss = Math.floor(gearSteps / 2);
+
+  const baseLevelEssence = 14 + Math.pow(effLevel, 1.55) * 10;
+  const calamityMult = def.isCalamity ? 1.5 : 1;
+  const packMult = 1 + (effPack - 1) * 0.72;
+  const gearEssence = gearSteps * Math.round(12 + effLevel * 3);
+  const totalEssence = Math.round(baseLevelEssence * calamityMult * packMult + gearEssence);
+
   return {
-    gold: def.cost.gold + lvlGold + packGold + gearGold,
-    materials: def.cost.materials + gearMat,
-    essence: def.cost.essence + lvlEss + packEss + gearEss,
+    gold: 0,
+    materials: 0,
+    essence: Math.max(20, totalEssence),
   };
 }
 
@@ -2679,7 +2767,7 @@ export function canPlaceMonster(
   }
   const cost = getMonsterSpawnCost(kind, config);
   if (!canAfford(state.resources, cost)) {
-    return { ok: false, reason: 'Recursos insuficientes.' };
+    return { ok: false, reason: `Essência insuficiente (precisa de ${cost.essence}e).` };
   }
   return { ok: true };
 }
@@ -2699,12 +2787,11 @@ export function placeMonster(
   const def = MONSTER_DEFS[kind];
   const cost = getMonsterSpawnCost(kind, config);
   deductResources(state.resources, cost);
-  if (cost.gold > 0) recordGoldTx(state, -cost.gold, 'monster', `Monstro: ${def.name}`);
   const mon = createMonsterUnit(kind, x, y, false, config);
-  mon.investedGold = cost.gold;
+  mon.investedGold = 0;
   state.monsters.push(mon);
   spawnParticles(state, x, y, 'sparkle', 10, def.accentColor);
-  addFloat(state, x, y, `-${cost.gold}o`, '#f2b86d', 36);
+  addFloat(state, x, y, `-${cost.essence} Ess.`, '#c084fc', 42);
   addLog(
     state,
     'warning',
@@ -3173,18 +3260,26 @@ export function triggerMonsterEvent(state: GameState): boolean {
 function rallyAdventurersToMonster(state: GameState, mon: MonsterUnit, maxCount: number): number {
   if (mon.isAquatic || mon.respawnTimer > 0) return 0;
   const candidates = state.visitors
-    .filter(
-      (v) =>
-        v.alive &&
-        !v.inBoat &&
-        v.state !== 'IN_BUILDING' &&
-        v.state !== 'ON_QUEST' &&
-        v.state !== 'LEAVING' &&
-        v.hp >= v.maxHp * 0.3 &&
-        v.huntingMonsterId !== mon.id &&
-        isMonsterAppropriateForVisitor(v, mon)
-    )
-    .sort((a, b) => Math.hypot(a.x - mon.x, a.y - mon.y) - Math.hypot(b.x - mon.x, b.y - mon.y));
+    .filter((v) => {
+      if (
+        !v.alive ||
+        v.inBoat ||
+        v.state === 'IN_BUILDING' ||
+        v.state === 'ON_QUEST' ||
+        v.state === 'LEAVING' ||
+        v.hp < v.maxHp * 0.38 ||
+        v.huntingMonsterId === mon.id
+      ) {
+        return false;
+      }
+      const d = Math.hypot(v.x - mon.x, v.y - mon.y);
+      return getMonsterInterest(v, mon, d).canApproach;
+    })
+    .sort((a, b) => {
+      const ia = getMonsterInterest(a, mon, Math.hypot(a.x - mon.x, a.y - mon.y)).score;
+      const ib = getMonsterInterest(b, mon, Math.hypot(b.x - mon.x, b.y - mon.y)).score;
+      return ib - ia;
+    });
 
   let rallied = 0;
   for (const v of candidates) {
@@ -3386,8 +3481,17 @@ function resolveMonsterSkirmish(state: GameState, m: MonsterUnit, fighters: Visi
       const totalGain = loot + bountyShare;
       grantVisitorGold(state, r, totalGain, m.name);
       r.xp += def.xpReward * (m.isEvent ? 1.4 : 1);
-      r.prestige += m.isEvent ? 14 : 5;
+      const renownGain = m.isCalamity ? 12 : m.isEvent ? 4 : Math.max(1, Math.floor(m.level / 3));
+      r.renown = (r.renown || 0) + renownGain;
+      r.prestige += m.isCalamity ? 30 : m.isEvent ? 14 : 5;
       r.monstersDefeated = (r.monstersDefeated || 0) + 1;
+      if (m.isCalamity) {
+        grantEarnedTitle(state, r, 'Matador de Calamidades', 6);
+      } else if (m.isEvent) {
+        grantEarnedTitle(state, r, 'Defensor da Cidadela', 3);
+      } else if (r.monstersDefeated >= 5) {
+        grantEarnedTitle(state, r, 'Caçador de Feras', 2);
+      }
       r.mood = clamp(r.mood + 10, 0, 100);
       r.huntingMonsterId = null;
       r.thoughtIcon = 'victory';
@@ -3395,8 +3499,8 @@ function resolveMonsterSkirmish(state: GameState, m: MonsterUnit, fighters: Visi
       addThought(
         r,
         bountyShare > 0
-          ? `Derrotei ${m.name}! (+${loot}o espólio + ${bountyShare}o recompensa)`
-          : `Derrotei ${m.name}! (+${loot}o)`,
+          ? `Derrotei ${m.name}! (+${loot}o espólio + ${bountyShare}o recompensa, +${renownGain} renome)`
+          : `Derrotei ${m.name}! (+${loot}o, +${renownGain} renome)`,
         state.day
       );
       levelUpIfReady(state, r);
@@ -3477,20 +3581,32 @@ function getOpenBuildings(state: GameState, predicate: (def: BuildingDef, b: Bui
 function chooseDungeonForVisitor(state: GameState, v: Visitor): BuildingInstance | null {
   const dungeons = getOpenBuildings(state, (def) => def.category === 'dungeon');
   if (dungeons.length === 0) return null;
-  const scored = dungeons.map((b) => {
-    const def = BUILDINGS[b.defId];
-    const minL = def.recommendedMinLevel || 1;
-    const maxL = def.recommendedMaxLevel || 4;
-    let score = 50;
-    if (v.level >= minL && v.level <= maxL + 1) score += 60;
-    else if (v.level < minL) score -= (minL - v.level) * 28;
-    else score -= (v.level - maxL) * 14;
-    if (def.recommendedTier?.includes(v.tier)) score += 30;
-    if (b.fee > v.gold) score -= 200;
-    // Slight preference for deeper dungeon when strong
-    score += (def.floors || 1) * 4;
-    return { b, score: score + Math.random() * 18 };
-  });
+  const scored = dungeons
+    .map((b) => {
+      const def = BUILDINGS[b.defId];
+      const baseMin = def.recommendedMinLevel || 1;
+      const effectiveMinL =
+        baseMin +
+        Math.floor((b.extraFloors || 0) * 0.5) +
+        Math.floor((b.bossLevelBonus || 0) * 0.4);
+      const maxL = (def.recommendedMaxLevel || 4) + Math.floor((b.extraFloors || 0) * 0.5);
+
+      // Hard rule: never enter a dungeon above the hero's level!
+      if (v.level < effectiveMinL) return null;
+      // Classless beginners only dare the simplest level-1 dungeons
+      if (v.advClass === 'Sem Classe' && effectiveMinL > 1) return null;
+      if (b.fee > v.gold) return null;
+
+      let score = 50 + (v.level - effectiveMinL) * 6;
+      if (v.level >= effectiveMinL && v.level <= maxL + 1) score += 55;
+      else if (v.level > maxL + 1) score -= (v.level - maxL) * 10;
+      if (def.recommendedTier?.includes(v.tier)) score += 25;
+      score += (def.floors || 1) * 4;
+      return { b, score: score + Math.random() * 14 };
+    })
+    .filter((entry): entry is { b: BuildingInstance; score: number } => !!entry);
+
+  if (scored.length === 0) return null;
   scored.sort((a, b) => b.score - a.score);
   return scored[0].score > 0 ? scored[0].b : null;
 }
@@ -3591,32 +3707,36 @@ function chooseNextAction(state: GameState, v: Visitor) {
     return;
   }
 
-  // 0. HIGHEST CALIBRATED PRIORITY: Fight active land monsters appropriate to hero level/tier!
-  if (!v.inBoat) {
-    const activeLandMonsters = state.monsters.filter(
-      (m) => !m.isAquatic && m.respawnTimer <= 0 && isMonsterAppropriateForVisitor(v, m)
-    );
-    if (activeLandMonsters.length > 0 && v.hp >= v.maxHp * 0.38) {
-      activeLandMonsters.sort((a, b) => {
-        if (a.isEvent !== b.isEvent) return a.isEvent ? -1 : 1;
-        return Math.hypot(a.x - v.x, a.y - v.y) - Math.hypot(b.x - v.x, b.y - v.y);
-      });
-      for (const mon of activeLandMonsters) {
-        const d = Math.hypot(mon.x - v.x, mon.y - v.y);
-        const standOff = getStandOffTile(state, mon, Math.abs(v.name.charCodeAt(0) + v.level));
-        const path = findPath(state, v.x, v.y, standOff.x, standOff.y, true);
-        if (path.length > 0 || d <= 1.95) {
-          v.huntingMonsterId = mon.id;
-          v.targetBuildingId = null;
-          v.raidGroupIds = [];
-          v.path = path;
-          v.state = 'WANDERING';
-          v.desireLabel = `Defendendo contra ${mon.name}`;
-          v.activityLabel = `Combatendo ${mon.name}!`;
-          v.thoughtIcon = 'sword';
-          v.thoughtIconTimer = 5;
-          return;
-        }
+  // 0. Fight active land monsters ONLY when level-appropriate (interest increases with v.level >= m.level)
+  if (!v.inBoat && v.hp >= v.maxHp * 0.42) {
+    const interestedMonsters = state.monsters
+      .filter((m) => !m.isAquatic && m.respawnTimer <= 0)
+      .map((m) => {
+        const d = Math.hypot(m.x - v.x, m.y - v.y);
+        const interest = getMonsterInterest(v, m, d);
+        return { m, d, interest };
+      })
+      .filter((entry) => entry.interest.canApproach && entry.interest.interested)
+      .sort((a, b) => b.interest.score - a.interest.score);
+
+    for (const { m: mon, d, interest } of interestedMonsters) {
+      // Classless beginners prefer training/working over detouring to fight unless right beside a weaker foe
+      if (v.advClass === 'Sem Classe' && v.level <= mon.level && d > 2.5) continue;
+      const pursueChance = clamp(interest.score / 100, 0.3, 0.96);
+      if (Math.random() > pursueChance) continue;
+      const standOff = getStandOffTile(state, mon, Math.abs(v.name.charCodeAt(0) + v.level));
+      const path = findPath(state, v.x, v.y, standOff.x, standOff.y, true);
+      if (path.length > 0 || d <= 1.95) {
+        v.huntingMonsterId = mon.id;
+        v.targetBuildingId = null;
+        v.raidGroupIds = [];
+        v.path = path;
+        v.state = 'WANDERING';
+        v.desireLabel = `Enfrentar ${mon.name} (Nv.${mon.level})`;
+        v.activityLabel = `Combatendo ${mon.name}!`;
+        v.thoughtIcon = 'sword';
+        v.thoughtIconTimer = 5;
+        return;
       }
     }
   }
@@ -3791,13 +3911,17 @@ function chooseNextAction(state: GameState, v: Visitor) {
     }
   }
 
-  // 4b. Work in resource installations (bosque, floresta, mina_ouro, mina_gemas, canalizador_arcano)
-  // Broke heroes (especially newly arrived or recently resurrected with 0 gold!) prioritize working!
+  // 4b. Work in resource installations (mina_ouro, bosque, canalizador_arcano, floresta, mina_gemas)
+  // Resources ONLY come from adventurers working for wages; balance interest across gold/wood/essence needs!
   const workSites = getOpenBuildings(state, (def) => isWorkBuilding(def));
   if (workSites.length > 0) {
-    const isBroke = v.gold < 55;
+    const isBroke = v.gold < 65;
     const isApprentice = v.tier === 'Aprendiz' || v.level <= 2;
     const isMid = !isApprentice && v.level <= 5;
+    const needGold = state.resources.gold < 350;
+    const needMaterials = state.resources.materials < 30;
+    const needEssence = state.resources.essence < 12;
+
     const scored = workSites
       .map((b) => {
         const wDef = BUILDINGS[b.defId];
@@ -3805,28 +3929,49 @@ function chooseNextAction(state: GameState, v: Visitor) {
         const fair = getFairWage(wDef);
         const ratio = fair > 0 ? wage / fair : 1;
         let chance = 0;
+        let needBoost = 0;
         if (wage <= 0) {
           chance = 0;
-        } else if (isBroke) {
-          // Heroes with little/no gold need to work from the bottom!
-          chance = clamp(0.45 + ratio * 0.42, 0.35, 0.94);
-        } else if (isApprentice) {
-          chance = ratio < 0.6 ? 0.14 : ratio < 1 ? 0.38 : 0.68;
-        } else if (isMid) {
-          chance = ratio < 0.75 ? 0.06 : ratio < 1 ? 0.2 : 0.38;
         } else {
-          chance = ratio >= 1.2 ? 0.2 : ratio >= 1 ? 0.08 : 0;
+          if (wDef.workGoldYield && needGold) needBoost += 0.22;
+          if ((wDef.woodYield || wDef.workMaterialsYield) && needMaterials) needBoost += 0.24;
+          if (wDef.workEssenceYield && needEssence) needBoost += 0.24;
+
+          if (isBroke) {
+            chance = clamp(0.58 + ratio * 0.36 + needBoost * 0.4, 0.45, 0.96);
+          } else if (isApprentice) {
+            const base = ratio < 0.5 ? 0.18 : ratio < 0.85 ? 0.48 : ratio < 1 ? 0.65 : 0.84;
+            chance = clamp(base + needBoost * 0.5, 0.15, 0.94);
+          } else if (isMid) {
+            const base = ratio < 0.65 ? 0.1 : ratio < 1 ? 0.32 : 0.54;
+            chance = clamp(base + needBoost * 0.55, 0.08, 0.82);
+          } else {
+            const base = ratio >= 1.15 ? 0.32 : ratio >= 0.9 ? 0.16 : 0.04;
+            chance = clamp(base + needBoost * 0.45, 0, 0.65);
+          }
         }
-        return { b, chance, wage, fair };
+        const effCap = Math.max(1, getBuildingEffectiveStats(state, b).capacity);
+        const openRatio = clamp(1 - b.occupantIds.length / effCap, 0.2, 1.0);
+        const weight = wage <= 0 ? 0 : Math.max(0.15, (ratio * 1.15 + needBoost * 2.2) * openRatio);
+        return { b, chance, weight, wage, fair };
       })
-      .filter((x) => x.chance > 0);
+      .filter((x) => x.chance > 0 && x.weight > 0);
+
     if (scored.length > 0) {
-      scored.sort((a, b) => b.wage - a.wage);
-      const topPick = scored[Math.random() < 0.7 ? 0 : Math.floor(Math.random() * scored.length)];
-      if (Math.random() < topPick.chance) {
-        const wDef = BUILDINGS[topPick.b.defId];
+      const totalWeight = scored.reduce((sum, x) => sum + x.weight, 0);
+      let roll = Math.random() * totalWeight;
+      let pickedSite = scored[0];
+      for (const item of scored) {
+        roll -= item.weight;
+        if (roll <= 0) {
+          pickedSite = item;
+          break;
+        }
+      }
+      if (Math.random() < pickedSite.chance) {
+        const wDef = BUILDINGS[pickedSite.b.defId];
         v.desireLabel = isBroke ? 'Trabalhar para juntar ouro' : `Trabalhar em ${wDef.shortName}`;
-        sendVisitorToBuilding(state, v, topPick.b, `Trabalhando em ${wDef.shortName}`);
+        sendVisitorToBuilding(state, v, pickedSite.b, `Trabalhando em ${wDef.shortName}`);
         v.thoughtIcon = 'coin';
         v.thoughtIconTimer = 3.5;
         return;
@@ -3861,13 +4006,15 @@ function chooseNextAction(state: GameState, v: Visitor) {
     }
   }
 
-  // 5. Training (prefer matching class or attribute training)
-  if (Math.random() < (v.tier === 'Aprendiz' ? 0.5 : 0.28)) {
+  // 5. Training (strongly prioritized for classless beginners seeking a class and heroes developing attributes)
+  const trainChance = v.advClass === 'Sem Classe' ? 0.72 : v.tier === 'Aprendiz' ? 0.55 : 0.32;
+  if (Math.random() < trainChance) {
     const trainings = getOpenBuildings(state, (def, b) => def.category === 'training' && b.fee <= v.gold);
     if (trainings.length > 0) {
       const prefKind = CLASS_INFO[v.advClass].preferredTraining;
       const preferred = trainings.filter((t) => BUILDINGS[t.defId].trainingKind === prefKind);
       const chosen = preferred.length > 0 && Math.random() < 0.7 ? pick(preferred) : pick(trainings);
+      v.desireLabel = v.advClass === 'Sem Classe' ? 'Treinar para ganhar classe' : 'Evoluir atributos';
       sendVisitorToBuilding(state, v, chosen, `Treinando em ${BUILDINGS[chosen.defId].shortName}`);
       v.thoughtIcon = 'train';
       v.thoughtIconTimer = 3;
@@ -3875,8 +4022,9 @@ function chooseNextAction(state: GameState, v: Visitor) {
     }
   }
 
-  // 6. Challenge a Dungeon! (Party coordinates or solo/cross-party raid!)
-  if (v.hp >= v.maxHp * 0.6 && v.energy >= 36 && Math.random() < 0.55) {
+  // 6. Challenge a level-appropriate Dungeon! (Party coordinates or solo/cross-party raid!)
+  const dungeonChance = v.advClass === 'Sem Classe' ? 0.25 : v.level <= 3 ? 0.42 : 0.58;
+  if (v.hp >= v.maxHp * 0.6 && v.energy >= 36 && Math.random() < dungeonChance) {
     const dungeon = chooseDungeonForVisitor(state, v);
     if (dungeon) {
       const dDef = BUILDINGS[dungeon.defId];
@@ -4006,6 +4154,45 @@ function chargeVisitor(state: GameState, v: Visitor, b: BuildingInstance, amount
   return true;
 }
 
+const ALL_ATTRIBUTE_KEYS: AttributeKey[] = [
+  'forca',
+  'constituicao',
+  'destreza',
+  'inteligencia',
+  'carisma',
+  'sabedoria',
+];
+
+function getLevelUpAttributes(advClass: AdventurerClass, level: number): [AttributeKey, AttributeKey] {
+  switch (advClass) {
+    case 'Guerreiro':
+      return ['forca', 'constituicao'];
+    case 'Mercenário':
+      return ['forca', 'destreza'];
+    case 'Mago':
+      return ['inteligencia', 'sabedoria'];
+    case 'Bruxo':
+      return ['inteligencia', 'carisma'];
+    case 'Sacerdote':
+      return ['sabedoria', 'constituicao'];
+    case 'Bardo':
+      return ['carisma', 'destreza'];
+    case 'Atirador':
+      return ['destreza', 'sabedoria'];
+    case 'Ladrão':
+      return ['destreza', 'carisma'];
+    case 'Caçador':
+      return ['destreza', 'constituicao'];
+    case 'Alquimista':
+      return ['inteligencia', 'destreza'];
+    default: {
+      const a = ALL_ATTRIBUTE_KEYS[(level - 1) % ALL_ATTRIBUTE_KEYS.length];
+      const b = ALL_ATTRIBUTE_KEYS[(level + 1) % ALL_ATTRIBUTE_KEYS.length];
+      return [a, b];
+    }
+  }
+}
+
 function levelUpIfReady(
   state: GameState,
   v: Visitor,
@@ -4015,11 +4202,10 @@ function levelUpIfReady(
     v.xp -= v.xpToNext;
     v.level += 1;
     v.xpToNext = Math.round(v.level * 95);
-    v.maxHp += 13 + (CLASS_INFO[v.advClass].role === 'tank' ? 5 : 0);
-    v.hp = v.maxHp;
 
-    // Apprentice chooses a class upon reaching level 2!
-    if (v.tier === 'Aprendiz' && v.level >= 2) {
+    // Choose a class upon reaching level 2 if still classless!
+    let graduatedClass: AdventurerClass | null = null;
+    if (v.advClass === 'Sem Classe' && v.level >= 2) {
       let chosen: AdventurerClass;
       if (trainingKind === 'arcane') chosen = pick(['Mago', 'Sacerdote', 'Bardo', 'Bruxo']);
       else if (trainingKind === 'ranged') chosen = pick(['Atirador', 'Ladrão', 'Caçador']);
@@ -4030,16 +4216,51 @@ function levelUpIfReady(
       v.cloakColor = CLASS_INFO[chosen].color;
       v.weaponName = CLASS_INFO[chosen].weapons[0];
       v.armorName = CLASS_INFO[chosen].armors[0];
-      addThought(v, `Tornei-me ${chosen}! Minha jornada começou.`, state.day);
-      addLog(state, 'info', `${v.name} graduou-se como ${chosen} (Nv. ${v.level})!`, v.id, 'visitor');
-      addFloat(state, v.x, v.y, `Classe: ${chosen}!`, '#f4d36e', 46);
-    } else if (v.tier === 'Aventureiro' && v.level >= 8 && v.prestige >= 210) {
+      v.prestige += 5;
+      v.renown = (v.renown || 0) + 1;
+      graduatedClass = chosen;
+    }
+
+    // Improve attributes on every single level-up!
+    if (!v.attributes) v.attributes = rollAttributes3d6();
+    const [attr1, attr2] = getLevelUpAttributes(v.advClass, v.level);
+    const gainedLabels: string[] = [];
+    if (v.attributes[attr1] < 30) {
+      v.attributes[attr1] += 1;
+      gainedLabels.push(`+1 ${ATTR_SHORT[attr1]}`);
+    }
+    if (attr2 !== attr1 && v.attributes[attr2] < 30) {
+      v.attributes[attr2] += 1;
+      gainedLabels.push(`+1 ${ATTR_SHORT[attr2]}`);
+    }
+
+    const conBonus = Math.max(0, getAttrMod(v.attributes.constituicao));
+    v.maxHp += 11 + conBonus * 2 + (CLASS_INFO[v.advClass].role === 'tank' ? 5 : 0);
+    v.hp = v.maxHp;
+
+    const attrSummary = gainedLabels.length > 0 ? ` (${gainedLabels.join(', ')})` : '';
+
+    if (graduatedClass) {
+      addThought(v, `Tornei-me ${graduatedClass}${attrSummary}! Minha jornada começou.`, state.day);
+      addLog(state, 'info', `${v.name} graduou-se como ${graduatedClass} (Nv. ${v.level})${attrSummary}!`, v.id, 'visitor');
+      addFloat(state, v.x, v.y, `Classe: ${graduatedClass}!`, '#f4d36e', 46);
+    } else if (v.tier === 'Aventureiro' && v.level >= 8 && v.prestige >= 180) {
       v.tier = 'Lenda Viva';
-      addThought(v, 'Meu nome agora ecoa entre as Lendas Vivas!', state.day);
+      v.renown = (v.renown || 0) + 10;
+      grantEarnedTitle(state, v, 'Lenda Viva', 5);
+      addThought(v, `Meu nome agora ecoa entre as Lendas Vivas${attrSummary}!`, state.day);
       addLog(state, 'legend', `${v.name} tornou-se uma Lenda Viva do parque!`, v.id, 'visitor');
-      addFloat(state, v.x, v.y, 'Lenda Viva!', '#ffd86b', 50);
     } else {
-      addFloat(state, v.x, v.y, `Nv. ${v.level}!`, '#8ee08a', 40);
+      addThought(v, `Alcancei o Nível ${v.level}${attrSummary}!`, state.day);
+      addFloat(state, v.x, v.y, `Nv. ${v.level}! ${gainedLabels.join(' ')}`, '#8ee08a', 42);
+      if (v.level === 5) {
+        v.renown = (v.renown || 0) + 3;
+        v.prestige += 8;
+        grantEarnedTitle(state, v, 'Veterano', 1);
+      } else if (v.level === 10) {
+        v.renown = (v.renown || 0) + 6;
+        grantEarnedTitle(state, v, 'Campeão do Vale', 4);
+      }
     }
     spawnParticles(state, v.x, v.y, 'sparkle', 8, '#f5d061');
   }
@@ -4299,6 +4520,11 @@ function resolveDungeonRaid(state: GameState, dungeon: BuildingInstance, raiders
       r.prestige += (def.prestigeReward || 10) + dStats.bossLevelBonus * 4 + dStats.extraFloors * 2;
       r.renown = (r.renown || 0) + 2 + Math.floor(dStats.bossLevelBonus / 2);
       r.dungeonsCleared += 1;
+      if (r.dungeonsCleared === 1) {
+        grantEarnedTitle(state, r, 'Explorador das Profundezas', 1);
+      } else if (r.dungeonsCleared >= 5) {
+        grantEarnedTitle(state, r, 'Mestre das Masmorras', 3);
+      }
       r.energy = clamp(r.energy - randRange(16, 28), 10, 100);
       r.hunger = clamp(r.hunger + randRange(12, 22), 0, 100);
       r.mood = clamp(r.mood + 18, 0, 100);
@@ -4430,6 +4656,9 @@ function resolveDuel(state: GameState, a: Visitor, b: Visitor) {
     (winner.rivalId === loser.id || loser.rivalId === winner.id);
 
   winner.duelsWon = (winner.duelsWon || 0) + 1;
+  if (winner.duelsWon >= 3) {
+    grantEarnedTitle(state, winner, 'Duelista Invicto', 2);
+  }
   loser.duelsLost = (loser.duelsLost || 0) + 1;
   winner.xp += wasRivalMatch ? 42 : 28;
   loser.xp += 14;
@@ -4572,6 +4801,9 @@ function resolveAnimalHunt(state: GameState, hunter: Visitor, animal: WildAnimal
         hunter.id,
         'visitor'
       );
+      if (animal.tier >= 3) {
+        grantEarnedTitle(state, hunter, 'Caçador Lendário', 3);
+      }
     }
     addThought(
       hunter,
@@ -4609,25 +4841,39 @@ function finishBuildingVisit(state: GameState, v: Visitor, b: BuildingInstance) 
       b.totalWagesPaid = (b.totalWagesPaid || 0) + wage;
       if (wage > 0) recordGoldTx(state, -wage, 'wage', `Salário: ${getBuildingDisplayName(b)} (${v.name})`);
 
+      const hasLimit = eff.resourceLimit > 0;
       const gainedParts: string[] = [];
+      let extractedNow = 0;
       if (eff.workGoldYield > 0) {
-        state.resources.gold += eff.workGoldYield;
-        b.totalProducedGold = (b.totalProducedGold || 0) + eff.workGoldYield;
-        b.totalRevenue += eff.workGoldYield;
-        state.totalRevenue += eff.workGoldYield;
-        recordGoldTx(state, eff.workGoldYield, 'mine_work', `Extração: ${getBuildingDisplayName(b)} (${v.name})`);
-        gainedParts.push(`+${eff.workGoldYield}o`);
+        const gain = hasLimit ? Math.min(eff.workGoldYield, eff.resourceRemaining) : eff.workGoldYield;
+        if (gain > 0) {
+          state.resources.gold += gain;
+          b.totalProducedGold = (b.totalProducedGold || 0) + gain;
+          b.totalRevenue += gain;
+          state.totalRevenue += gain;
+          recordGoldTx(state, gain, 'mine_work', `Extração: ${getBuildingDisplayName(b)} (${v.name})`);
+          gainedParts.push(`+${gain}o`);
+          if (hasLimit) extractedNow += gain;
+        }
       }
       if (eff.workMaterialsYield > 0) {
-        state.resources.materials += eff.workMaterialsYield;
-        b.woodGathered = (b.woodGathered || 0) + eff.workMaterialsYield;
-        b.totalProducedMaterials = (b.totalProducedMaterials || 0) + eff.workMaterialsYield;
-        gainedParts.push(`+${eff.workMaterialsYield}m`);
+        const gain = hasLimit ? Math.min(eff.workMaterialsYield, eff.resourceRemaining) : eff.workMaterialsYield;
+        if (gain > 0) {
+          state.resources.materials += gain;
+          b.woodGathered = (b.woodGathered || 0) + gain;
+          b.totalProducedMaterials = (b.totalProducedMaterials || 0) + gain;
+          gainedParts.push(`+${gain}m`);
+          if (hasLimit) extractedNow += gain;
+        }
       }
       if (eff.workEssenceYield > 0) {
-        state.resources.essence += eff.workEssenceYield;
-        b.totalProducedEssence = (b.totalProducedEssence || 0) + eff.workEssenceYield;
-        gainedParts.push(`+${eff.workEssenceYield}e`);
+        const gain = hasLimit ? Math.min(eff.workEssenceYield, eff.resourceRemaining) : eff.workEssenceYield;
+        if (gain > 0) {
+          state.resources.essence += gain;
+          b.totalProducedEssence = (b.totalProducedEssence || 0) + gain;
+          gainedParts.push(`+${gain}e`);
+          if (hasLimit) extractedNow += gain;
+        }
       }
 
       if (gainedParts.length > 0) {
@@ -4664,6 +4910,87 @@ function finishBuildingVisit(state: GameState, v: Visitor, b: BuildingInstance) 
       } else {
         v.xp += 18;
         levelUpIfReady(state, v);
+      }
+
+      // Finite reserve depletion warning (50%) & ruin dungeon conversion (100%)
+      if (hasLimit && extractedNow > 0) {
+        const prevExtracted = getBuildingResourceExtracted(b, def);
+        const nextExtracted = Math.min(eff.resourceLimit, prevExtracted + extractedNow);
+        b.resourceExtracted = nextExtracted;
+        const unitLabel = def.resourceUnit || '';
+        const remaining = Math.max(0, eff.resourceLimit - nextExtracted);
+
+        if (!b.resourceHalfWarned && nextExtracted >= eff.resourceLimit * 0.5 && remaining > 0) {
+          b.resourceHalfWarned = true;
+          addLog(
+            state,
+            'warning',
+            `Atenção: ${getBuildingDisplayName(b)} chegou à metade dos recursos (${nextExtracted}/${eff.resourceLimit}${unitLabel}). Menos aventureiros poderão extrair ao mesmo tempo!`,
+            b.id,
+            'building'
+          );
+          addFloat(state, b.x, b.y - 0.35, '⚠ Metade da reserva!', '#f59e0b', 52);
+          sound.error();
+        }
+
+        if (remaining <= 0 && def.ruinDungeonId && BUILDINGS[def.ruinDungeonId]) {
+          const oldName = getBuildingDisplayName(b);
+          const ruinDef = BUILDINGS[def.ruinDungeonId];
+          b.defId = ruinDef.id;
+          b.isConvertedRuins = true;
+          b.mergeTier = 1;
+          b.fee = ruinDef.defaultFee;
+          b.isOpen = true;
+          b.woodWage = undefined;
+          b.extraFloors = 0;
+          b.bossLevelBonus = 0;
+          b.treasureLevel = 0;
+          b.trapLevel = 0;
+          b.clears = 0;
+          b.failures = 0;
+          b.deaths = 0;
+          b.resourceExtracted = undefined;
+          b.resourceHalfWarned = undefined;
+          b.raidFlash = 1.4;
+
+          // Safely eject any remaining workers & cancel pending workers walking to this site
+          for (const occId of [...b.occupantIds]) {
+            const worker = state.visitors.find((x) => x.id === occId);
+            if (worker) {
+              const exitSpot = getAdjacentWalkable(state, b.x, b.y);
+              worker.x = exitSpot.x + randRange(-0.18, 0.18);
+              worker.y = exitSpot.y + randRange(-0.18, 0.18);
+              worker.targetBuildingId = null;
+              worker.state = 'WANDERING';
+              worker.activityTimer = 1.0;
+              worker.activityLabel = 'Fugindo da ruína';
+              addThought(worker, `${oldName} esgotou e virou a masmorra ${ruinDef.name}!`, state.day);
+            }
+          }
+          b.occupantIds = [];
+          for (const walker of state.visitors) {
+            if (walker.state === 'WALKING_TO_BUILDING' && walker.targetBuildingId === b.id) {
+              walker.targetBuildingId = null;
+              walker.state = 'WANDERING';
+              walker.path = [];
+              walker.activityTimer = 0.8;
+              walker.activityLabel = 'Local virou masmorra';
+            }
+          }
+
+          addThought(v, `Fui o último trabalhador! ${oldName} colapsou em ${ruinDef.name}!`, state.day);
+          spawnParticles(state, b.x, b.y, 'smoke', 16, ruinDef.accentColor);
+          addFloat(state, b.x, b.y - 0.3, `${ruinDef.name}!`, '#f59e0b', 58);
+          addLog(
+            state,
+            'warning',
+            `${oldName} esgotou todos os recursos e se transformou na masmorra "${ruinDef.name}" (dificuldade média, Nv.3+)!`,
+            b.id,
+            'building'
+          );
+          sound.unlockDungeon();
+          recalculateParkPrestige(state);
+        }
       }
     } else {
       v.mood = clamp(v.mood - 6, 5, 100);
@@ -4883,40 +5210,21 @@ function spawnIncomingVisitors(state: GameState) {
   );
   if (alive >= maxPop) return;
 
-  const canSpawnLegend = state.parkPrestige >= 110 || state.unlockedDungeons.includes('masmorra_orcs');
   const roll = Math.random();
   let entered = 0;
 
-  if (canSpawnLegend && roll < 0.24) {
-    if (Math.random() < 0.55) {
-      const party = createParty(state, true);
-      const count = 2 + (Math.random() < 0.45 ? 1 : 0);
-      for (let i = 0; i < count; i++) {
-        const v = createVisitor(state, 'Lenda Viva', party.id);
-        party.memberIds.push(v.id);
-        state.visitors.push(v);
-        entered += 1;
-      }
-      addLog(state, 'legend', `O bando lendário "${party.name}" chegou ao parque!`, party.id, 'party');
-    } else {
-      const v = createVisitor(state, 'Lenda Viva', null);
-      state.visitors.push(v);
-      entered += 1;
-      addLog(state, 'legend', `A Lenda Viva ${v.name} (${v.advClass} Nv.${v.level}) chegou em busca de desafios!`, v.id, 'visitor');
-    }
-  } else if (roll < 0.58) {
+  if (roll < 0.48) {
     const party = createParty(state, false);
-    const count = 2;
+    const count = 2 + (Math.random() < 0.25 ? 1 : 0);
     for (let i = 0; i < count; i++) {
-      const v = createVisitor(state, i === count - 1 && Math.random() < 0.35 ? 'Aprendiz' : 'Aventureiro', party.id);
+      const v = createVisitor(state, 'Aprendiz', party.id);
       party.memberIds.push(v.id);
       state.visitors.push(v);
       entered += 1;
     }
-    addLog(state, 'info', `O bando "${party.name}" adentrou os portões.`, party.id, 'party');
+    addLog(state, 'info', `O bando iniciante "${party.name}" adentrou os portões (Nv. 1).`, party.id, 'party');
   } else {
-    const tier: AdventurerTier = Math.random() < 0.52 ? 'Aprendiz' : 'Aventureiro';
-    const v = createVisitor(state, tier, null);
+    const v = createVisitor(state, 'Aprendiz', null);
     state.visitors.push(v);
     entered += 1;
   }
@@ -5495,7 +5803,14 @@ export function stepSimulation(state: GameState, rawDt: number) {
       else if (v.energy < 38) v.desireLabel = 'Descansar';
       else if ((v.debtGold || 0) > 0) v.desireLabel = `Pagar dívida (${v.debtGold}o)`;
       else if (v.mood < 52) v.desireLabel = 'Beber na Taberna';
-      else if (!v.desireLabel) v.desireLabel = 'Explorar masmorras e caçar';
+      else if (!v.desireLabel) {
+        v.desireLabel =
+          v.advClass === 'Sem Classe'
+            ? 'Treinar para ganhar classe'
+            : v.level < 3
+            ? 'Trabalhar e evoluir'
+            : 'Explorar masmorras e caçar';
+      }
     }
 
     if (v.state === 'ON_QUEST') {
@@ -5505,6 +5820,8 @@ export function stepSimulation(state: GameState, rawDt: number) {
         const earned = Math.round(randRange(110, 210) * (1 + v.level * 0.14) * diff.questRewardMult);
         grantVisitorGold(state, v, earned, 'Missão externa');
         v.questsCompleted += 1;
+        v.renown = (v.renown || 0) + 1;
+        v.prestige += 3;
         v.xp += 35;
         v.mood = clamp(v.mood + 10, 0, 100);
         // Tithe of scarce materials back to the park!
@@ -5557,7 +5874,7 @@ export function stepSimulation(state: GameState, rawDt: number) {
       const aqua = state.monsters.find(
         (m) => m.isAquatic && m.respawnTimer <= 0 && Math.hypot(m.x - v.x, m.y - v.y) < 1.35
       );
-      if (aqua && isMonsterAppropriateForVisitor(v, aqua)) {
+      if (aqua && getMonsterInterest(v, aqua, Math.hypot(aqua.x - v.x, aqua.y - v.y)).interested) {
         resolveMonsterSkirmish(state, aqua, [v]);
         if (!v.alive) continue;
       }
@@ -5734,24 +6051,24 @@ export function stepSimulation(state: GameState, rawDt: number) {
         }
         const targetMon = state.monsters.find((m) => {
           if (m.isAquatic || m.respawnTimer > 0) return false;
-          if (v.huntingMonsterId !== m.id && !isMonsterAppropriateForVisitor(v, m)) return false;
           const mcx = (m.footprint || 1) === 2 ? m.x + 0.5 : m.x;
           const reach = (m.footprint || 1) === 2 ? 2.2 : 1.65;
           const d = Math.hypot(mcx - v.x, m.y - v.y);
+          if (v.huntingMonsterId !== m.id && !getMonsterInterest(v, m, d).interested) return false;
           return (
             d < reach &&
             (v.huntingMonsterId === m.id || (m.isEvent && d < reach) || d < ((m.footprint || 1) === 2 ? 1.8 : 1.2))
           );
         });
         if (targetMon) {
-          const allies = state.visitors.filter(
-            (other) =>
-              other.alive &&
-              !other.inBoat &&
-              other.state !== 'IN_BUILDING' &&
-              other.state !== 'ON_QUEST' &&
-              Math.hypot(other.x - targetMon.x, other.y - targetMon.y) < 2.9
-          );
+          const allies = state.visitors.filter((other) => {
+            if (!other.alive || other.inBoat || other.state === 'IN_BUILDING' || other.state === 'ON_QUEST') {
+              return false;
+            }
+            const od = Math.hypot(other.x - targetMon.x, other.y - targetMon.y);
+            if (od >= 2.9) return false;
+            return other.huntingMonsterId === targetMon.id || od < 1.8 || getMonsterInterest(other, targetMon, od).canApproach;
+          });
           resolveMonsterSkirmish(state, targetMon, allies.length > 0 ? allies : [v]);
         }
       }

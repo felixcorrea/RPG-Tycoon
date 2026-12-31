@@ -858,8 +858,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </div>
               </div>
 
-              {/* Merge with adjacent identical building (never decor/trees) */}
-              {!def.isSpecial && eff.mergeTier < 4 && (
+              {/* Merge with adjacent identical building (never decor/trees or converted ruins) */}
+              {!def.isSpecial && !def.isConvertedRuins && !b.isConvertedRuins && eff.mergeTier < 4 && (
                 <div className="p-2 bg-[#efe2c4] border border-[#9c7d48]/55 flex items-center justify-between gap-2 text-[10.5px]">
                   {mergeCandidate ? (
                     <>
@@ -881,8 +881,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </div>
               )}
 
-              {/* Loss alert for gold-earning buildings */}
-              {!def.woodYield && !def.passiveMaterials && !def.passiveEssence && !def.wildlifeBreedKind && eff.isLosingMoney && (
+              {/* Loss alert for gold-earning non-work buildings */}
+              {!eff.isWorkBuilding && !def.wildlifeBreedKind && eff.isLosingMoney && (
                 <div className="px-2 py-1 bg-rose-900/15 border border-rose-700/50 text-[10.5px] text-rose-950 font-semibold">
                   ⚠ Dando prejuízo ({eff.netProfit}o). Ajuste a taxa ou reduza custos.
                 </div>
@@ -935,9 +935,27 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         </span>
                       </div>
                     )}
+                    {(b.defId === 'bosque' || b.defId === 'canalizador_arcano') && (
+                      <div className="text-[10px] text-emerald-900/90 font-semibold">
+                        Proporção fixa: sempre 2× o salário pago ({eff.workWage}o → +{eff.workWage * 2}
+                        {b.defId === 'bosque' ? 'm' : 'e'}).
+                      </div>
+                    )}
                     <div className="flex justify-between">
                       <span>Salários pagos aqui</span>
                       <span className="font-mono-num font-bold text-rose-900">{b.totalWagesPaid || 0}o</span>
+                    </div>
+                    <div className="flex justify-between text-[10.5px] text-[#5c462b]">
+                      <span>Total extraído</span>
+                      <span className="font-mono-num font-bold">
+                        {[
+                          eff.workGoldYield > 0 ? `${b.totalProducedGold || 0}o` : '',
+                          eff.workMaterialsYield > 0 ? `${b.totalProducedMaterials || b.woodGathered || 0}m` : '',
+                          eff.workEssenceYield > 0 ? `${b.totalProducedEssence || 0}e` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
                     </div>
                     {(def.workDanger || def.woodDanger) ? (
                       <div className="text-[10.5px] text-[#6e3b24] pt-0.5">
@@ -945,6 +963,57 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       </div>
                     ) : null}
                   </div>
+                  {eff.resourceLimit > 0 && (() => {
+                    const pctRem = Math.round(eff.resourceRemainingRatio * 100);
+                    const isLow = eff.resourceRemainingRatio <= 0.5;
+                    const isCrit = eff.resourceRemainingRatio <= 0.25;
+                    return (
+                      <div
+                        className={`p-2 border text-[10.5px] space-y-1 ${
+                          isCrit
+                            ? 'bg-rose-900/15 border-rose-700/60'
+                            : isLow
+                            ? 'bg-amber-900/15 border-amber-700/60'
+                            : 'bg-[#dfd0b0] border-[#9c7d48]/50'
+                        }`}
+                      >
+                        <div className="flex justify-between items-center gap-2 font-semibold">
+                          <span>Reserva restante</span>
+                          <span className={`font-mono-num ${isCrit ? 'text-rose-900' : isLow ? 'text-amber-900' : 'text-emerald-950'}`}>
+                            {eff.resourceRemaining}/{eff.resourceLimit}{eff.resourceUnit} ({pctRem}%)
+                          </span>
+                        </div>
+                        <div className="h-2 bg-black/20 overflow-hidden">
+                          <div
+                            className={`h-full transition-all ${
+                              isCrit ? 'bg-rose-600' : isLow ? 'bg-amber-500' : 'bg-emerald-600'
+                            }`}
+                            style={{ width: `${pctRem}%` }}
+                          />
+                        </div>
+                        <div className="flex justify-between items-center text-[10px] text-[#594326]">
+                          <span>Trabalhadores simultâneos</span>
+                          <span className={`font-mono-num font-bold ${eff.capacity < eff.fullCapacity ? 'text-amber-900' : ''}`}>
+                            {b.occupantIds.length}/{eff.capacity}
+                            {eff.capacity < eff.fullCapacity ? ` (normal: ${eff.fullCapacity})` : ''}
+                          </span>
+                        </div>
+                        {isCrit ? (
+                          <div className="text-[10px] font-semibold text-rose-950 leading-snug">
+                            ⚠ Quase esgotado! Apenas 1 aventureiro por vez antes de virar masmorra.
+                          </div>
+                        ) : isLow ? (
+                          <div className="text-[10px] font-semibold text-amber-950 leading-snug">
+                            ⚠ Metade dos recursos extraída! Capacidade simultânea reduzida.
+                          </div>
+                        ) : (
+                          <div className="text-[10px] text-[#6b5437] leading-snug">
+                            Ao esgotar, torna-se uma masmorra de dificuldade média.
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                   {def.passiveIntervalSec && (
                     <div className="p-2 bg-[#dfd0b0]/80 border border-[#9c7d48]/40 text-[10.5px] space-y-0.5">
                       <div className="font-semibold text-[#3b2b18]">
@@ -1091,37 +1160,43 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   Tesouro de vítimas: <strong>{Math.round(b.hoardGold || 0)}o</strong> · Saqueado: {Math.round(b.totalHeroGoldLooted || 0)}o (evolução: {Math.round(b.lootBankGold || 0)}o)
                 </div>
               )}
-              <div className="pt-1.5 border-t border-[#9c7d48]/40 space-y-1">
-                <div className="text-[10.5px] font-bold text-[#4a3319]">Melhorias da Masmorra</div>
-                {(
-                  [
-                    { key: 'floor', label: `+1 Andar (${dStats.floors})`, cost: dCosts.floor },
-                    { key: 'boss', label: `Nível do Chefe (Nv.${dStats.bossLevel})`, cost: dCosts.boss },
-                    { key: 'treasure', label: `Tesouros (Nv.${dStats.treasureLevel})`, cost: dCosts.treasure },
-                    { key: 'trap', label: `Armadilhas (Nv.${dStats.trapLevel})`, cost: dCosts.trap },
-                  ] as const
-                ).map((up) => {
-                  const ok = canAfford(gameState.resources, up.cost);
-                  return (
-                    <button
-                      key={up.key}
-                      disabled={!ok}
-                      onClick={() => onUpgradeDungeon(b.id, up.key)}
-                      className={`w-full text-left px-2 py-1 border text-[10.5px] flex justify-between items-center ${
-                        ok
-                          ? 'bg-[#f7ebd1] border-[#8f6f3b] hover:bg-[#fff6e0] cursor-pointer'
-                          : 'bg-[#d8c8a8] border-[#9e8a69] opacity-65 cursor-not-allowed'
-                      }`}
-                    >
-                      <span className="font-semibold">{up.label}</span>
-                      <span className="font-mono-num">
-                        {up.cost.gold}o · {up.cost.materials}m
-                        {up.cost.essence ? ` · ${up.cost.essence}e` : ''}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+              {def.isConvertedRuins || b.isConvertedRuins ? (
+                <div className="pt-1.5 border-t border-[#9c7d48]/40 text-[10.5px] text-[#6e3b24] font-semibold leading-snug">
+                  Ruína de instalação esgotada · Não pode ser expandida nem melhorada.
+                </div>
+              ) : (
+                <div className="pt-1.5 border-t border-[#9c7d48]/40 space-y-1">
+                  <div className="text-[10.5px] font-bold text-[#4a3319]">Melhorias da Masmorra</div>
+                  {(
+                    [
+                      { key: 'floor', label: `+1 Andar (${dStats.floors})`, cost: dCosts.floor },
+                      { key: 'boss', label: `Nível do Chefe (Nv.${dStats.bossLevel})`, cost: dCosts.boss },
+                      { key: 'treasure', label: `Tesouros (Nv.${dStats.treasureLevel})`, cost: dCosts.treasure },
+                      { key: 'trap', label: `Armadilhas (Nv.${dStats.trapLevel})`, cost: dCosts.trap },
+                    ] as const
+                  ).map((up) => {
+                    const ok = canAfford(gameState.resources, up.cost);
+                    return (
+                      <button
+                        key={up.key}
+                        disabled={!ok}
+                        onClick={() => onUpgradeDungeon(b.id, up.key)}
+                        className={`w-full text-left px-2 py-1 border text-[10.5px] flex justify-between items-center ${
+                          ok
+                            ? 'bg-[#f7ebd1] border-[#8f6f3b] hover:bg-[#fff6e0] cursor-pointer'
+                            : 'bg-[#d8c8a8] border-[#9e8a69] opacity-65 cursor-not-allowed'
+                        }`}
+                      >
+                        <span className="font-semibold">{up.label}</span>
+                        <span className="font-mono-num">
+                          {up.cost.gold}o · {up.cost.materials}m
+                          {up.cost.essence ? ` · ${up.cost.essence}e` : ''}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               {unlocksNextDef && nextStatus && (
                 <div className="pt-1.5 border-t border-[#9c7d48]/35 text-[10.5px]">
                   <div className="font-semibold text-[#3d2c16]">
