@@ -4142,9 +4142,36 @@ function getOpenBuildings(state: GameState, predicate: (def: BuildingDef, b: Bui
   });
 }
 
+/** Finds the dominant clan owning a nearby territory anchor (clan hall or conquered dungeon) around (x, y). */
+function getDominantClanNear(
+  state: GameState,
+  x: number,
+  y: number,
+  maxRadius = 14
+): { clanId: string; dist: number } | null {
+  if (!state.clans || state.clans.length === 0) return null;
+  let bestClanId: string | null = null;
+  let bestDist = maxRadius;
+  for (const b of state.buildings) {
+    if (!b.clanId || !getClanById(state, b.clanId)) continue;
+    const d = Math.hypot(b.x - x, b.y - y);
+    if (d <= bestDist) {
+      bestDist = d;
+      bestClanId = b.clanId;
+    }
+  }
+  return bestClanId ? { clanId: bestClanId, dist: bestDist } : null;
+}
+
 function chooseDungeonForVisitor(state: GameState, v: Visitor): BuildingInstance | null {
   const dungeons = getOpenBuildings(state, (def) => def.category === 'dungeon');
   if (dungeons.length === 0) return null;
+  const localTerritory =
+    v.clanId && state.clans && state.clans.length > 0
+      ? getDominantClanNear(state, v.x, v.y, 14)
+      : null;
+  const inRivalArea = !!localTerritory && localTerritory.clanId !== v.clanId;
+
   const scored = dungeons
     .map((b) => {
       const def = BUILDINGS[b.defId];
@@ -4169,11 +4196,24 @@ function chooseDungeonForVisitor(state: GameState, v: Visitor): BuildingInstance
       else if (v.level > maxL + 1) score -= (v.level - maxL) * 10;
       if (def.recommendedTier?.includes(v.tier)) score += 25;
       score += (def.floors || 1) * 4;
-      // Clan members eagerly target unconquered or rival-dominated dungeons!
+
+      // Subtle proximity influence: nearby dungeons are mildly favored over distant ones
+      const dist = Math.hypot(b.x - v.x, b.y - v.y);
+      score += clamp(12 - dist * 0.75, -9, 12);
+
+      // Clan members eagerly target unconquered or rival-dominated dungeons;
+      // standing inside a rival clan's territory slightly heightens the urge to flip that area!
       if (v.clanId && state.clans && state.clans.length > 0) {
-        if (!b.clanId) score += 28;
-        else if (b.clanId !== v.clanId) score += 42;
-        else score -= 12;
+        if (!b.clanId) {
+          score += 28;
+        } else if (b.clanId !== v.clanId) {
+          score += 36;
+          if (inRivalArea) {
+            score += localTerritory && b.clanId === localTerritory.clanId ? 14 : 7;
+          }
+        } else {
+          score -= 12;
+        }
       }
       return { b, score: score + Math.random() * 14 };
     })
@@ -4495,20 +4535,36 @@ function chooseNextAction(state: GameState, v: Visitor) {
   }
 
   // 4. Shopping (potions, weapons, armor, mounts, boat rental!) — solo even if in a party!
-  if (Math.random() < 0.36) {
-    const shops = getOpenBuildings(state, (def, b) => {
-      if (def.category !== 'shop') return false;
-      if (b.fee > v.gold || b.fee > def.defaultFee * 1.65 * feeTol) return false;
-      if (def.isBoatDock) return hasAdjacentWater(state, b.x, b.y);
-      if (def.shopKind === 'potion') return v.potions < 3;
-      if (def.shopKind === 'weapon') return v.weaponLevel < 3;
-      if (def.shopKind === 'armor') return v.armorLevel < 3;
-      if (def.shopKind === 'mount') return v.mountLevel < 4 && v.tier !== 'Aprendiz';
-      if (def.shopKind === 'relics') return !v.hasFishingRod || (v.statGear || []).length < 3;
-      return false;
+  // Proximity subtly boosts both the urge to stop by and which eligible shop is chosen.
+  const shops = getOpenBuildings(state, (def, b) => {
+    if (def.category !== 'shop') return false;
+    if (b.fee > v.gold || b.fee > def.defaultFee * 1.65 * feeTol) return false;
+    if (def.isBoatDock) return hasAdjacentWater(state, b.x, b.y);
+    if (def.shopKind === 'potion') return v.potions < 3;
+    if (def.shopKind === 'weapon') return v.weaponLevel < 3;
+    if (def.shopKind === 'armor') return v.armorLevel < 3;
+    if (def.shopKind === 'mount') return v.mountLevel < 4 && v.tier !== 'Aprendiz';
+    if (def.shopKind === 'relics') return !v.hasFishingRod || (v.statGear || []).length < 3;
+    return false;
+  });
+  if (shops.length > 0) {
+    const weightedShops = shops.map((s) => {
+      const dist = Math.hypot(s.x - v.x, s.y - v.y);
+      return { shop: s, dist, weight: 1 + clamp(1 - dist / 24, 0, 1) * 1.1 };
     });
-    if (shops.length > 0) {
-      const shop = pick(shops);
+    const nearestDist = weightedShops.reduce((m, w) => Math.min(m, w.dist), Infinity);
+    const shopChance = 0.32 + clamp(1 - nearestDist / 14, 0, 1) * 0.14;
+    if (Math.random() < shopChance) {
+      const totalW = weightedShops.reduce((sum, w) => sum + w.weight, 0);
+      let roll = Math.random() * totalW;
+      let shop = weightedShops[0].shop;
+      for (const item of weightedShops) {
+        roll -= item.weight;
+        if (roll <= 0) {
+          shop = item.shop;
+          break;
+        }
+      }
       const sDef = BUILDINGS[shop.defId];
       sendVisitorToBuilding(
         state,
@@ -4634,11 +4690,26 @@ function chooseNextAction(state: GameState, v: Visitor) {
   }
 
   // 6. Challenge a level-appropriate Dungeon! (Party coordinates or solo/cross-party raid!)
-  const dungeonChance = v.advClass === 'Sem Classe' ? 0.25 : v.level <= 3 ? 0.42 : 0.58;
+  // Standing in a rival clan's territory gently heightens a clan member's urge to raid and claim it.
+  const curTerritory =
+    v.clanId && state.clans && state.clans.length > 0
+      ? getDominantClanNear(state, v.x, v.y, 14)
+      : null;
+  const inRivalTerritory = !!curTerritory && curTerritory.clanId !== v.clanId;
+  const baseDungeonChance = v.advClass === 'Sem Classe' ? 0.25 : v.level <= 3 ? 0.42 : 0.58;
+  const dungeonChance = clamp(baseDungeonChance + (inRivalTerritory ? 0.09 : 0), 0, 0.88);
   if (v.hp >= v.maxHp * 0.6 && v.energy >= 36 && Math.random() < dungeonChance) {
     const dungeon = chooseDungeonForVisitor(state, v);
     if (dungeon) {
       const dDef = BUILDINGS[dungeon.defId];
+      if (inRivalTerritory && v.clanId && dungeon.clanId && dungeon.clanId !== v.clanId && Math.random() < 0.35) {
+        const rivalClan = getClanById(state, dungeon.clanId);
+        addThought(
+          v,
+          `Estou em território rival — hora de tomar ${dDef.shortName}${rivalClan ? ` de ${rivalClan.name}` : ''} para meu clã!`,
+          state.day
+        );
+      }
       // Living legends complain if max dungeon is too easy
       if (v.tier === 'Lenda Viva' && (dDef.floors || 1) < 4) {
         addThought(v, `A ${dDef.name} é simples demais para uma Lenda Viva...`, state.day);
