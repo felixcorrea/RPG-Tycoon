@@ -9,6 +9,7 @@ import {
   Plus,
   RotateCcw,
   RotateCw,
+  Shield,
   Skull,
   X,
   Zap,
@@ -1740,6 +1741,9 @@ export default function App() {
             }}
             onToggleClanOverlay={() => {
               const active = toggleClanOverlay(stateRef.current);
+              if (stateRef.current.isTutorial && active) {
+                tutorialFlagsRef.current.toggledClanOverlay = true;
+              }
               showToast(active ? 'Visão dos Clãs ativada no mapa.' : 'Visão dos Clãs ocultada.');
               syncSnapshot();
             }}
@@ -1988,6 +1992,68 @@ export default function App() {
                 </div>
               );
             })()}
+
+          {/* Day 7 Clan Notice Briefing Modal */}
+          {snapshot.clanDay7NoticePending && !snapshot.gameOver && !snapshot.isTutorial && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-4">
+              <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto wood-panel border-2 border-amber-400 p-4 text-[#f5e6c8] shadow-2xl space-y-3">
+                <div className="flex items-center gap-2 text-amber-300 font-display font-bold text-base">
+                  <Shield className="w-5 h-5 shrink-0" />
+                  Informe do Dia 7: O Poder dos Clãs
+                </div>
+                <p className="text-xs leading-relaxed text-[#ebd7b2]">
+                  Seu parque já ganhou fama no vale! Agora é um ótimo momento para fundar <b>Clãs</b> — eles ajudam a cidadela a crescer mais rápido e com mais movimento:
+                </p>
+                <div className="text-[11px] leading-relaxed text-amber-100 bg-black/35 border border-amber-500/40 p-2.5 space-y-1.5">
+                  <div>
+                    <b className="text-amber-300">• Mais visitantes e movimento:</b> cada Sede de Clã aberta aumenta a atratividade e a capacidade do parque.
+                  </div>
+                  <div>
+                    <b className="text-amber-300">• Disputas por masmorras:</b> membros conquistam e tomam masmorras rivais, hasteando bandeiras e gerando prestígio.
+                  </div>
+                  <div>
+                    <b className="text-amber-300">• Impostos e construções únicas:</b> taxas podem ser repassadas ao seu cofre ou usadas para erguer instalações exclusivas do clã.
+                  </div>
+                  <div>
+                    <b className="text-amber-300">• Visão dos Clãs:</b> acompanhe fronteiras, membros e domínios coloridos direto no mapa.
+                  </div>
+                </div>
+                <div className="flex flex-wrap justify-end gap-2 pt-1">
+                  <button
+                    onClick={() => {
+                      stateRef.current.clanDay7NoticeShown = true;
+                      saveGame(stateRef.current);
+                      startTutorial('clas_dominios');
+                    }}
+                    className="px-3 py-1.5 text-xs font-bold bg-emerald-950 hover:bg-emerald-900 border border-emerald-400/70 text-emerald-100 cursor-pointer"
+                  >
+                    Fazer Tutorial
+                  </button>
+                  <button
+                    onClick={() => {
+                      stateRef.current.clanDay7NoticeShown = true;
+                      saveGame(stateRef.current);
+                      syncSnapshot();
+                      handleToggleLedger('clans');
+                    }}
+                    className="px-3 py-1.5 text-xs font-bold bg-[#6e522d] hover:bg-[#886638] border border-[#c8a056] text-[#fff1d0] cursor-pointer"
+                  >
+                    Abrir Clãs
+                  </button>
+                  <button
+                    onClick={() => {
+                      stateRef.current.clanDay7NoticeShown = true;
+                      saveGame(stateRef.current);
+                      syncSnapshot();
+                    }}
+                    className="px-3 py-1.5 text-xs font-bold bg-black/40 hover:bg-black/60 border border-amber-500/40 text-[#f5e6c8] cursor-pointer"
+                  >
+                    Entendi
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Game Over Modal */}
           {snapshot.gameOver && (

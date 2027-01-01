@@ -1809,6 +1809,7 @@ export function createInitialGameState(difficulty: Difficulty = 'normal'): GameS
     dailyUpkeepPaidDay: 1,
     clans: [],
     showClanOverlay: false,
+    clanDay7NoticeShown: false,
     seaUnlocked: false,
     turtles: createInitialGiantTurtles(),
     season: 'primavera',
@@ -5994,28 +5995,124 @@ function chargeGateEntryFee(state: GameState, count: number) {
   addFloat(state, state.gatePos.x, state.gatePos.y, `+${formatGold(total)}`, '#f5d276', 44);
 }
 
+export interface VisitorAttractionBreakdown {
+  attraction: number;
+  prestigeFactor: number;
+  ratingFactor: number;
+  gatePriceFactor: number;
+  challengeFactor: number;
+  fairGateFee: number;
+  maxPop: number;
+  nextIntervalMin: number;
+  nextIntervalMax: number;
+  partyChance: number;
+  bigPartyChance: number;
+}
+
+/**
+ * Evaluates how appealing the park is to incoming adventurers using prestige,
+ * reputation (parkRating), entrance gate fee fairness, and available challenges.
+ */
+export function computeVisitorAttraction(state: GameState): VisitorAttractionBreakdown {
+  const prestige = Math.max(0, state.parkPrestige || 0);
+  const rating = clamp(state.parkRating ?? 65, 0, 100);
+  const gate = state.buildings.find((b) => b.defId === 'portao_real');
+  const gateFee = Math.max(0, Math.round(gate?.fee || 0));
+
+  const openUnlocked = state.buildings.filter(
+    (b) => b.isOpen && state.tiles[b.y]?.[b.x]?.unlocked && !BUILDINGS[b.defId]?.isSpecial
+  );
+  const openNonDecor = openUnlocked.filter((b) => BUILDINGS[b.defId]?.category !== 'decor').length;
+  const openDungeons = openUnlocked.filter((b) => BUILDINGS[b.defId]?.category === 'dungeon');
+  const campCount = openUnlocked.filter((b) => BUILDINGS[b.defId]?.category === 'camp').length;
+  const clanHallCount = openUnlocked.filter((b) => b.defId === 'sede_cla').length;
+  const activeMonsters = state.monsters.filter((m) => m.respawnTimer <= 0).length;
+
+  // 1. Prestige factor (0.0 .. 1.65)
+  const prestigeFactor = clamp(Math.pow(prestige / 180, 0.72), 0.05, 1.65);
+
+  // 2. Reputation / satisfaction factor (0.0 .. 1.15)
+  const ratingFactor = clamp(rating / 80, 0.1, 1.25);
+
+  // 3. Gate entrance price fairness vs park value
+  const fairGateFee = clamp(Math.round(12 + prestige / 26 + openNonDecor * 1.4), 12, 85);
+  const feeRatio = fairGateFee > 0 ? gateFee / fairGateFee : 1;
+  let gatePriceFactor: number;
+  if (gateFee <= 0) gatePriceFactor = 1.38;
+  else if (feeRatio <= 0.65) gatePriceFactor = 1.28;
+  else if (feeRatio <= 1.05) gatePriceFactor = 1.06;
+  else if (feeRatio <= 1.45) gatePriceFactor = 0.78;
+  else if (feeRatio <= 1.95) gatePriceFactor = 0.48;
+  else gatePriceFactor = 0.24;
+
+  // 4. Challenges (dungeons, floor variety, active monsters & clan rivalries)
+  const floorSum = openDungeons.reduce((s, d) => s + (BUILDINGS[d.defId]?.floors || 1), 0);
+  const tierVariety = new Set(openDungeons.map((d) => BUILDINGS[d.defId]?.recommendedMinLevel || 1)).size;
+  const hasClans = (state.clans || []).length > 0;
+  let challengeFactor = 0.48;
+  if (openDungeons.length > 0) {
+    challengeFactor =
+      0.72 +
+      Math.min(0.45, openDungeons.length * 0.11) +
+      Math.min(0.28, floorSum * 0.025) +
+      Math.min(0.18, tierVariety * 0.05);
+  }
+  challengeFactor += Math.min(0.2, activeMonsters * 0.045);
+  if (hasClans && clanHallCount > 0) challengeFactor += 0.12;
+  challengeFactor = clamp(challengeFactor, 0.42, 1.75);
+
+  const baseAppeal = (0.46 + prestigeFactor * 0.92) * (0.42 + ratingFactor * 0.82);
+  const attraction = clamp(baseAppeal * gatePriceFactor * challengeFactor, 0.18, 3.6);
+
+  // Target park population scales generously upward when metrics are strong!
+  const rawMaxPop = Math.round(
+    (7 + prestige / 16 + campCount * 3 + clanHallCount * 4 + openDungeons.length * 2) *
+      clamp(0.45 + attraction * 0.55, 0.45, 1.45)
+  );
+  const maxPop = clamp(rawMaxPop, 6, 88);
+
+  // Spawn interval shrinks dramatically for exciting parks and stretches out for poor ones
+  const nextIntervalMin = clamp(Math.round((13.5 / Math.pow(attraction, 0.78)) * 10) / 10, 2.4, 24);
+  const nextIntervalMax = clamp(Math.round((19.5 / Math.pow(attraction, 0.74)) * 10) / 10, 4.0, 34);
+
+  const partyChance = clamp(0.22 + attraction * 0.24, 0.18, 0.78);
+  const bigPartyChance = clamp((attraction - 0.8) * 0.28, 0, 0.55);
+
+  return {
+    attraction,
+    prestigeFactor,
+    ratingFactor,
+    gatePriceFactor,
+    challengeFactor,
+    fairGateFee,
+    maxPop,
+    nextIntervalMin,
+    nextIntervalMax,
+    partyChance,
+    bigPartyChance,
+  };
+}
+
 function spawnIncomingVisitors(state: GameState) {
   const alive = state.visitors.filter((v) => v.alive).length;
-  const maxPop = clamp(
-    9 + Math.floor(state.parkPrestige / 22) + state.buildings.filter((b) => BUILDINGS[b.defId]?.category === 'camp').length * 2,
-    9,
-    38
-  );
-  if (alive >= maxPop) return;
+  const appeal = computeVisitorAttraction(state);
+  if (alive >= appeal.maxPop) return;
 
+  const remainingSlots = appeal.maxPop - alive;
   const roll = Math.random();
   let entered = 0;
 
-  if (roll < 0.48) {
+  if (remainingSlots >= 2 && roll < appeal.partyChance) {
     const party = createParty(state, false);
-    const count = 2 + (Math.random() < 0.25 ? 1 : 0);
+    const wantsBig = remainingSlots >= 3 && Math.random() < appeal.bigPartyChance;
+    const count = Math.min(remainingSlots, wantsBig ? (Math.random() < 0.35 && remainingSlots >= 4 ? 4 : 3) : 2);
     for (let i = 0; i < count; i++) {
       const v = createVisitor(state, 'Aprendiz', party.id);
       party.memberIds.push(v.id);
       state.visitors.push(v);
       entered += 1;
     }
-    addLog(state, 'info', `O bando iniciante "${party.name}" adentrou os portões (Nv. 1).`, party.id, 'party');
+    addLog(state, 'info', `O bando iniciante "${party.name}" adentrou os portões (${count} heróis, Nv. 1).`, party.id, 'party');
   } else {
     const v = createVisitor(state, 'Aprendiz', null);
     state.visitors.push(v);
@@ -6428,13 +6525,24 @@ export function stepSimulation(state: GameState, rawDt: number) {
     state.dailyRevenueAccum = totalRevAll;
     state.dailyExpenseAccum = totalExpAll;
     state.dailyHistory = [...prevHist.slice(-13), histEntry];
+
+    // Day 7 briefing: explain how clans accelerate park growth
+    if (!state.isTutorial && state.day === 7 && !state.clanDay7NoticeShown) {
+      addLog(
+        state,
+        'legend',
+        'Informe do Dia 7: Os Clãs podem acelerar o crescimento do seu parque! Abra Gerenciar → Clãs para fundar ou conhecer o sistema.'
+      );
+      sound.unlockDungeon();
+    }
   }
 
-  // Visitor spawning
+  // Visitor spawning scaled by prestige, reputation, gate fee fairness & available challenges
   state.nextVisitorTimer -= dt;
   if (state.nextVisitorTimer <= 0) {
     spawnIncomingVisitors(state);
-    state.nextVisitorTimer = randRange(10, 16);
+    const appeal = computeVisitorAttraction(state);
+    state.nextVisitorTimer = randRange(appeal.nextIntervalMin, appeal.nextIntervalMax);
   }
 
   // Periodic Monster Event spawning (respects pause toggle; hardcore allows chaotic multi-wave attacks!)
@@ -7706,6 +7814,7 @@ export function makeSnapshot(state: GameState): UISnapshot {
     tutorialDismissed: !!state.tutorialDismissed,
     clanCount: (state.clans || []).length,
     showClanOverlay: !!state.showClanOverlay,
+    clanDay7NoticePending: !state.isTutorial && state.day >= 7 && !state.clanDay7NoticeShown,
     isTutorial: !!state.isTutorial,
     tutorialId: state.tutorialId,
   };

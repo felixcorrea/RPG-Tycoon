@@ -821,6 +821,7 @@ export interface GameState {
   eventWaveCount?: number;
   clans?: Clan[];
   showClanOverlay?: boolean;
+  clanDay7NoticeShown?: boolean;
   seaUnlocked?: boolean;
   turtles?: GiantTurtle[];
   parkRules: ParkRules;
@@ -859,7 +860,8 @@ export type TutorialScenarioId =
   | 'caminhos_expansao'
   | 'satisfacao'
   | 'ressurreicao'
-  | 'masmorras_monstros';
+  | 'masmorras_monstros'
+  | 'clas_dominios';
 
 export interface TutorialProgressFlags {
   adjustedGateFee: boolean;
@@ -872,6 +874,7 @@ export interface TutorialProgressFlags {
   placedMonster: boolean;
   castedLightning: boolean;
   expandedSector: boolean;
+  toggledClanOverlay?: boolean;
   resurrectedCount: number;
   baselineGoldIncome: number;
   baselineMonstersKilled: number;
@@ -1036,4 +1039,5 @@ export interface UISnapshot {
   tutorialId?: TutorialScenarioId;
   clanCount?: number;
   showClanOverlay?: boolean;
+  clanDay7NoticePending?: boolean;
 }

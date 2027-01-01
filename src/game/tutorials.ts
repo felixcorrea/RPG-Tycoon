@@ -28,7 +28,7 @@ export interface TutorialScenarioDef {
   shortTitle: string;
   summary: string;
   conceptTip: string;
-  iconKey: 'coins' | 'pickaxe' | 'route' | 'smile' | 'heart' | 'swords';
+  iconKey: 'coins' | 'pickaxe' | 'route' | 'smile' | 'heart' | 'swords' | 'shield';
   stepsCount: number;
 }
 
@@ -101,6 +101,16 @@ export const TUTORIAL_SCENARIOS: TutorialScenarioDef[] = [
     conceptTip: 'Masmorras e monstros testam os heróis: vencê-los dá ouro, XP e essência; falhar pode matá-los.',
     iconKey: 'swords',
     stepsCount: 3,
+  },
+  {
+    id: 'clas_dominios',
+    order: 7,
+    title: 'Clãs e Territórios',
+    shortTitle: 'Clãs & Territórios',
+    summary: 'Funde um clã, construa sua Sede, veja heróis se alistarem e ative a Visão dos Clãs.',
+    conceptTip: 'Clãs reúnem aventureiros, cobram taxas, disputam masmorras com suas bandeiras e desbloqueiam construções exclusivas por prestígio.',
+    iconKey: 'shield',
+    stepsCount: 4,
   },
 ];
 
@@ -239,6 +249,7 @@ function makeFlatTutorialBase(
     unlockedBadges: [],
     debtWarningShown: true,
     debtAlertStage: 0,
+    clanDay7NoticeShown: true,
     tutorialDismissed: true,
     isTutorial: true,
     tutorialId: id,
@@ -443,7 +454,7 @@ export function createTutorialGameState(id: TutorialScenarioId): {
     state.visitors.push(fallen1, fallen2, alive1, alive2);
     state.totalDeaths = 2;
     state.nextVisitorTimer = 10;
-  } else {
+  } else if (id === 'masmorras_monstros') {
     // masmorras_monstros
     state = makeFlatTutorialBase(
       id,
@@ -493,6 +504,38 @@ export function createTutorialGameState(id: TutorialScenarioId): {
     slime.name = 'Slime de Treino';
     state.monsters.push(slime);
     state.nextVisitorTimer = 9;
+  } else {
+    // clas_dominios
+    state = makeFlatTutorialBase(
+      id,
+      'Tutorial: Clãs & Territórios',
+      { gold: 3200, materials: 140, essence: 60 },
+      120
+    );
+    carveLinePath(state, 18, 47, 18, 38);
+    carveLinePath(state, 14, 42, 22, 42);
+    const gate = placeStarterBuilding(state, 'portao_real', 18, 47);
+    if (gate) gate.fee = 10;
+    placeStarterBuilding(state, 'estalagem', 14, 41);
+    placeStarterBuilding(state, 'loja_pocoes', 22, 41);
+    placeStarterBuilding(state, 'masmorra_goblins', 18, 38);
+    placeStarterBuilding(state, 'lanterna', 17, 46);
+    placeStarterBuilding(state, 'lanterna', 19, 46);
+
+    const spots = [
+      { x: 17, y: 42 },
+      { x: 19, y: 42 },
+      { x: 18, y: 44 },
+      { x: 16, y: 42 },
+      { x: 20, y: 42 },
+    ];
+    for (const spot of spots) {
+      const hero = createVisitor(state, 'Aprendiz', null, 'Sem Classe', spot);
+      hero.gold = 260;
+      hero.parkTime = 20;
+      state.visitors.push(hero);
+    }
+    state.nextVisitorTimer = 10;
   }
 
   recalculateParkPrestige(state);
@@ -519,6 +562,7 @@ export function createInitialTutorialFlags(
     placedMonster: false,
     castedLightning: false,
     expandedSector: false,
+    toggledClanOverlay: false,
     resurrectedCount: state.totalResurrections || 0,
     baselineGoldIncome: state.totalRevenue || 0,
     baselineMonstersKilled: state.totalMonstersKilled || 0,
@@ -688,6 +732,39 @@ export function evaluateTutorialSteps(
         label: 'Reviva um aventureiro no Templo de Solaris',
         hint: 'Na lista de caídos, clique em Ressuscitar escolhendo o Templo de Solaris.',
         done: revived,
+      },
+    ];
+  }
+
+  if (id === 'clas_dominios') {
+    const hasClan = (state.clans || []).length > 0;
+    const hasHall = state.buildings.some((b) => b.defId === 'sede_cla' && !!b.clanId);
+    const hasEnlisted = state.visitors.some((v) => v.alive && !!v.clanId);
+    const sawOverlay = !!flags.toggledClanOverlay || !!state.showClanOverlay;
+    return [
+      {
+        id: 'create_clan',
+        label: 'Funde seu primeiro Clã',
+        hint: 'Abra Gerenciar → Clãs, escolha nome, cor e emblema animal e clique em Fundar Clã.',
+        done: hasClan,
+      },
+      {
+        id: 'build_hall',
+        label: 'Construa a Sede do Clã',
+        hint: 'Na aba Clãs, clique em Construir Sede e posicione-a encostada no caminho.',
+        done: hasHall,
+      },
+      {
+        id: 'enlist_member',
+        label: 'Veja um aventureiro se alistar no clã',
+        hint: 'Deixe o tempo rodar (ou acelere) — os heróis irão até a Sede e pagarão a taxa!',
+        done: hasEnlisted,
+      },
+      {
+        id: 'toggle_overlay',
+        label: 'Ative a Visão dos Clãs no mapa',
+        hint: 'Na aba Clãs, clique em "Visão dos Clãs" para destacar as cores e domínios no terreno.',
+        done: sawOverlay,
       },
     ];
   }

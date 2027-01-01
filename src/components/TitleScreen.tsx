@@ -9,6 +9,7 @@ import {
   Play,
   RotateCcw,
   Route,
+  Shield,
   Skull,
   Smile,
   Sparkles,
@@ -38,6 +39,7 @@ const TUTORIAL_ICONS: Record<TutorialScenarioDef['iconKey'], React.ReactNode> = 
   smile: <Smile className="w-4 h-4" />,
   heart: <Heart className="w-4 h-4" />,
   swords: <Swords className="w-4 h-4" />,
+  shield: <Shield className="w-4 h-4" />,
 };
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
