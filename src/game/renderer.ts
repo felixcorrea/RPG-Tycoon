@@ -1,10 +1,14 @@
 import { BUILDINGS, FLOOR_THEME_MAP, GRID_SIZE, MONSTER_DEFS, PATH_THEME_MAP, TILE_H, TILE_W } from './catalog';
+import { drawClanEmblemOnCanvas } from './clanEmblems';
 import {
   canMoveBuildingTo,
   canMoveVisitorTo,
   canPlaceBuilding,
   canPlaceMonster,
   getBuildingDisplayName,
+  getBuildingResourceExtracted,
+  getBuildingResourceLimit,
+  getClanById,
   getSectorCost,
   hasAdjacentPath,
   isSectorAvailable,
@@ -44,6 +48,7 @@ export interface Camera {
 export interface RenderContextOptions {
   tool: ToolMode;
   selectedBuildId: string | null;
+  pendingClanId?: string | null;
   selectedMonsterKind: MonsterKind | null;
   selectedFloor?: FloorThemeId;
   selectedPath?: PathThemeId;
@@ -581,6 +586,107 @@ function drawBuildingAnimatedOverlay(
       ctx.fillText('!', sx, ry - 3);
     }
   }
+
+  // On-map warning badge when finite resource reserve reaches 50% or less
+  if (def && def.resourceLimit && def.resourceLimit > 0 && b.isOpen && !b.isConvertedRuins) {
+    const limit = getBuildingResourceLimit(def, Math.max(1, Math.min(4, b.mergeTier || 1)));
+    if (limit > 0) {
+      const extracted = Math.min(limit, getBuildingResourceExtracted(b, def));
+      const remaining = Math.max(0, limit - extracted);
+      const ratio = remaining / limit;
+      if (ratio <= 0.5) {
+        const isCrit = ratio <= 0.25;
+        const pct = Math.max(0, Math.round(ratio * 100));
+        const pulse = Math.sin(t * (isCrit ? 7.5 : 3.8) + b.x) > 0;
+        const bob = Math.round(Math.sin(t * (isCrit ? 5.2 : 2.8) + b.y) * 2);
+        const topOffset = b.defId === 'canalizador_arcano' ? 92 : b.defId === 'mina_ouro' ? 66 : 62;
+        const bw = 42;
+        const bh = 16;
+        const rx = Math.round(sx - bw / 2);
+        const ry = Math.round(sy - topOffset + bob);
+
+        // Dark frame with amber/crimson border
+        ctx.fillStyle = isCrit ? (pulse ? '#6e1120' : '#3a0d15') : '#291c09';
+        ctx.fillRect(rx, ry, bw, bh);
+        ctx.strokeStyle = isCrit ? (pulse ? '#ff7b89' : '#e11d48') : (pulse ? '#fde047' : '#d97706');
+        ctx.lineWidth = isCrit && pulse ? 2 : 1;
+        ctx.strokeRect(rx, ry, bw, bh);
+
+        // Mini warning dot/triangle icon on left
+        ctx.fillStyle = isCrit ? '#ff6b7a' : '#fbbf24';
+        ctx.fillRect(rx + 4, ry + 3, 7, 7);
+        ctx.fillStyle = '#1b1106';
+        ctx.font = '900 7px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('!', rx + 7.5, ry + 9);
+
+        // Percentage label
+        ctx.fillStyle = isCrit ? '#ffe4e6' : '#fef3c7';
+        ctx.font = '700 8px "JetBrains Mono", monospace';
+        ctx.textAlign = 'right';
+        ctx.fillText(`${pct}%`, rx + bw - 3, ry + 9.5);
+
+        // Tiny reserve bar at bottom edge
+        const barX = rx + 2;
+        const barY = ry + bh - 4;
+        const barW = bw - 4;
+        ctx.fillStyle = 'rgba(0,0,0,0.6)';
+        ctx.fillRect(barX, barY, barW, 2);
+        ctx.fillStyle = isCrit ? '#fb7185' : '#f59e0b';
+        ctx.fillRect(barX, barY, Math.max(1, Math.round(barW * ratio)), 2);
+      }
+    }
+  }
+
+  // Waving clan banner & animal emblem on conquered dungeons and clan buildings
+  if (b.clanId && state.clans && state.clans.length > 0) {
+    const clan = getClanById(state, b.clanId);
+    if (clan) {
+      const isClanBld = !!def?.isClanBuilding;
+      const poleX = Math.round(sx + (isClanBld ? 0 : 18));
+      const baseTopY =
+        b.defId === 'sede_cla'
+          ? sy - 68
+          : b.defId === 'camara_tesouro_cla'
+          ? sy - 80
+          : b.defId === 'estandarte_cla'
+          ? sy - 74
+          : b.defId === 'quartel_cla'
+          ? sy - 58
+          : b.defId === 'masmorra_dragao'
+          ? sy - 76
+          : b.defId === 'masmorra_piramide_sol'
+          ? sy - 80
+          : b.defId === 'masmorra_piramide_areia'
+          ? sy - 66
+          : sy - 46;
+      const wave = Math.round(Math.sin(t * 4.2 + b.x + b.y) * 1.5);
+      // Wooden/gold flagpole
+      ctx.fillStyle = '#3b2412';
+      ctx.fillRect(poleX - 1, baseTopY - 18, 2, 22);
+      ctx.fillStyle = '#ffe58a';
+      ctx.fillRect(poleX - 2, baseTopY - 20, 4, 2);
+      // Pennant banner background in clan color
+      const fx = poleX + 1;
+      const fy = baseTopY - 17;
+      ctx.fillStyle = '#1b1109';
+      ctx.fillRect(fx - 1, fy - 1, 20, 15);
+      ctx.fillStyle = clan.color;
+      ctx.beginPath();
+      ctx.moveTo(fx, fy);
+      ctx.lineTo(fx + 18, fy + wave);
+      ctx.lineTo(fx + 15, fy + 6 + wave);
+      ctx.lineTo(fx + 18, fy + 13 + wave);
+      ctx.lineTo(fx, fy + 13);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,244,210,0.65)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      // Animal emblem inside banner
+      drawClanEmblemOnCanvas(ctx, clan.emblem, fx + 7.5, fy + 6.5 + wave * 0.4, 9.5, '#fff7e3');
+    }
+  }
 }
 
 function drawVisitor(
@@ -1018,6 +1124,90 @@ export function renderWorld(
     }
   }
 
+  // 1b. "Visão dos Clãs" territorial overlay connecting each clan's base & conquered dungeons
+  if (state.showClanOverlay && state.clans && state.clans.length > 0) {
+    const clanAnchors = state.buildings
+      .filter((b) => b.clanId && getClanById(state, b.clanId))
+      .map((b) => ({
+        b,
+        clan: getClanById(state, b.clanId)!,
+        radius: b.defId === 'sede_cla' || b.defId === 'estandarte_cla' ? 4.4 : 3.2,
+      }));
+
+    if (clanAnchors.length > 0) {
+      // Soft Voronoi-style colored territory tint on unlocked tiles
+      for (let ry = 0; ry < GRID_SIZE; ry++) {
+        for (let rx = 0; rx < GRID_SIZE; rx++) {
+          const { gx, gy } = unrotateGridCoords(rx, ry, rot);
+          const x = Math.round(gx);
+          const y = Math.round(gy);
+          const tile = state.tiles[y]?.[x];
+          if (!tile || !tile.unlocked) continue;
+          const sx = (rx - ry) * (TILE_W / 2);
+          const sy = (rx + ry) * (TILE_H / 2);
+          if (sx < visLeft || sx > visRight || sy < visTop || sy > visBottom) continue;
+
+          let bestDist = Infinity;
+          let ownerColor: string | null = null;
+          let isCenterTile = false;
+          for (const a of clanAnchors) {
+            const d = Math.hypot(x - a.b.x, y - a.b.y);
+            if (d <= a.radius && d < bestDist) {
+              bestDist = d;
+              ownerColor = a.clan.color;
+              isCenterTile = d < 0.5;
+            }
+          }
+          if (ownerColor) {
+            ctx.save();
+            drawDiamond(ctx, sx, sy, TILE_W - 2, TILE_H - 1);
+            ctx.fillStyle = ownerColor;
+            ctx.globalAlpha = isCenterTile ? 0.52 : 0.24;
+            ctx.fill();
+            ctx.globalAlpha = isCenterTile ? 0.9 : 0.45;
+            ctx.strokeStyle = ownerColor;
+            ctx.lineWidth = isCenterTile ? 2 : 0.8;
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+      }
+
+      // Draw glowing link corridors connecting each clan's base (or first anchor) to its conquered areas
+      for (const clan of state.clans) {
+        const owned = clanAnchors.filter((a) => a.clan.id === clan.id).map((a) => a.b);
+        if (owned.length < 2) continue;
+        const hub = owned.find((b) => b.defId === 'sede_cla') || owned[0];
+        const hubPos = gridToIso(hub.x, hub.y, rot);
+        ctx.save();
+        ctx.strokeStyle = clan.color;
+        ctx.lineWidth = 4;
+        ctx.globalAlpha = 0.35;
+        ctx.setLineDash([8, 6]);
+        ctx.lineDashOffset = -t * 16;
+        for (const target of owned) {
+          if (target.id === hub.id) continue;
+          const tPos = gridToIso(target.x, target.y, rot);
+          ctx.beginPath();
+          ctx.moveTo(hubPos.sx, hubPos.sy);
+          ctx.lineTo(tPos.sx, tPos.sy);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 0.9;
+        ctx.lineWidth = 2;
+        for (const target of owned) {
+          if (target.id === hub.id) continue;
+          const tPos = gridToIso(target.x, target.y, rot);
+          ctx.beginPath();
+          ctx.moveTo(hubPos.sx, hubPos.sy);
+          ctx.lineTo(tPos.sx, tPos.sy);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+  }
+
   // 2. Build / tool hover tile cursor
   if (
     opts.hoverTile &&
@@ -1071,7 +1261,13 @@ export function renderWorld(
       );
       ctx.restore();
     } else if (opts.tool === 'build' && opts.selectedBuildId) {
-      const ok = canPlaceBuilding(state, opts.selectedBuildId, opts.hoverTile.x, opts.hoverTile.y).ok;
+      const ok = canPlaceBuilding(
+        state,
+        opts.selectedBuildId,
+        opts.hoverTile.x,
+        opts.hoverTile.y,
+        opts.pendingClanId
+      ).ok;
       ctx.fillStyle = ok ? 'rgba(122, 232, 128, 0.34)' : 'rgba(235, 92, 82, 0.4)';
       ctx.strokeStyle = ok ? '#7ae880' : '#eb5c52';
       ctx.fill();

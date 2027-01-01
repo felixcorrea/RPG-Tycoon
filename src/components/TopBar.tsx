@@ -15,6 +15,7 @@ import {
   Play,
   RotateCcw,
   Save,
+  Shield,
   Skull,
   Sparkles,
   Star,
@@ -36,7 +37,8 @@ interface TopBarProps {
   onToggleAudioPanel: () => void;
   onTogglePause: () => void;
   onSetSpeed: (s: 1 | 2 | 3) => void;
-  onToggleLedger: (tab?: 'manage' | 'favorites' | 'progress' | 'parties' | 'fallen' | 'logs' | 'badges') => void;
+  onToggleLedger: (tab?: 'manage' | 'clans' | 'favorites' | 'progress' | 'parties' | 'fallen' | 'logs' | 'badges') => void;
+  onToggleClanOverlay: () => void;
   onRenamePark: (name: string) => void;
   onOpenSaveModal: () => void;
   onOpenRatingModal: () => void;
@@ -56,6 +58,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onTogglePause,
   onSetSpeed,
   onToggleLedger,
+  onToggleClanOverlay,
   onRenamePark,
   onOpenSaveModal,
   onOpenRatingModal,
@@ -193,6 +196,20 @@ export const TopBar: React.FC<TopBarProps> = ({
           >
             <Save className="w-3.5 h-3.5 text-emerald-300" />
             <span className="hidden xl:inline">Salvar</span>
+          </button>
+
+          <button
+            onClick={() => ((snapshot.clanCount || 0) > 0 ? onToggleClanOverlay() : onToggleLedger('clans'))}
+            title={(snapshot.clanCount || 0) > 0 ? 'Alternar Visão dos Clãs no mapa' : 'Abrir gerenciamento de Clãs'}
+            aria-label="Visão dos Clãs"
+            className={`flex items-center gap-1 p-2 lg:px-2 lg:py-1.5 text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              snapshot.showClanOverlay
+                ? 'bg-amber-700 border-amber-300 text-white'
+                : 'bg-black/35 border-[#7a5b30] text-[#f0dfb8] hover:bg-amber-900/40'
+            }`}
+          >
+            <Shield className={`w-3.5 h-3.5 ${snapshot.showClanOverlay ? 'text-amber-200' : 'text-amber-400'}`} />
+            <span className="hidden xl:inline">Clãs</span>
           </button>
 
           <button

@@ -41,6 +41,8 @@ import {
   Attributes,
   BuildingDef,
   BuildingInstance,
+  Clan,
+  ClanEmblemId,
   DailyHistoryEntry,
   DiceRollEntry,
   Difficulty,
@@ -278,8 +280,21 @@ export function recordGoldTx(
 }
 
 function grantVisitorGold(state: GameState, v: Visitor, amount: number, sourceLabel?: string) {
-  const gain = Math.max(0, Math.round(amount));
+  let gain = Math.max(0, Math.round(amount));
   if (gain <= 0) return;
+
+  // Clan tax collection on adventure loot (dungeons, monsters, tavern contracts)
+  if (v.clanId && sourceLabel && state.clans && state.clans.length > 0) {
+    const clan = state.clans.find((c) => c.id === v.clanId);
+    if (clan && clan.taxRate > 0) {
+      const tax = Math.min(gain, Math.round(gain * (clamp(clan.taxRate, 0, 40) / 100)));
+      if (tax > 0) {
+        gain -= tax;
+        clan.treasury += tax;
+      }
+    }
+  }
+
   v.gold += gain;
   if (v.debtGold && v.debtGold > 0 && v.gold > 0) {
     const payBack = Math.min(v.debtGold, v.gold);
@@ -295,6 +310,247 @@ function grantVisitorGold(state: GameState, v: Visitor, amount: number, sourceLa
       addThought(v, `Paguei ${payBack}o da minha dívida (resta ${v.debtGold}o).`, state.day);
     }
   }
+}
+
+// ============================================================
+// CLAN SYSTEM HELPERS & API
+// ============================================================
+
+export function getClanById(state: GameState, clanId?: string | null): Clan | null {
+  if (!clanId || !state.clans) return null;
+  return state.clans.find((c) => c.id === clanId) || null;
+}
+
+export function hasClanBuilding(state: GameState, clanId: string, defId: string): boolean {
+  return state.buildings.some((b) => b.clanId === clanId && b.defId === defId && b.isOpen);
+}
+
+export function getClanStats(state: GameState, clanId: string) {
+  const clan = getClanById(state, clanId);
+  const members = state.visitors.filter((v) => v.alive && v.clanId === clanId);
+  const territories = state.buildings.filter((b) => b.clanId === clanId);
+  const conqueredDungeons = territories.filter((b) => BUILDINGS[b.defId]?.category === 'dungeon');
+  const clanBuildings = territories.filter((b) => BUILDINGS[b.defId]?.isClanBuilding);
+  const hasBase = clanBuildings.some((b) => b.defId === 'sede_cla' && b.isOpen);
+  const avgTenureDays =
+    members.length > 0
+      ? members.reduce((s, m) => s + Math.max(0, state.day - (m.clanJoinedAtDay ?? state.day)), 0) /
+        members.length
+      : 0;
+  const totalTenureDays = members.reduce(
+    (s, m) => s + Math.max(0, state.day - (m.clanJoinedAtDay ?? state.day)),
+    0
+  );
+  const avgLoyalty =
+    members.length > 0
+      ? Math.round(members.reduce((s, m) => s + (m.clanLoyalty ?? 75), 0) / members.length)
+      : 100;
+  const duelsWon = clan?.duelsWon || 0;
+  const duelsLost = clan?.duelsLost || 0;
+  const totalDuels = duelsWon + duelsLost;
+  const duelWinRate = totalDuels > 0 ? Math.round((duelsWon / totalDuels) * 100) : 0;
+
+  return {
+    members,
+    memberCount: members.length,
+    territories,
+    territoryCount: territories.length,
+    conqueredDungeons,
+    conqueredCount: conqueredDungeons.length,
+    clanBuildings,
+    hasBase,
+    avgTenureDays,
+    totalTenureDays,
+    avgLoyalty,
+    monstersKilled: clan?.monstersKilled || 0,
+    duelsWon,
+    duelsLost,
+    duelWinRate,
+  };
+}
+
+export function recalculateClanPrestige(state: GameState) {
+  if (!state.clans || state.clans.length === 0) return;
+  for (const clan of state.clans) {
+    const st = getClanStats(state, clan.id);
+    const tenureBonus = Math.floor(st.totalTenureDays * 0.8);
+    const territoryBonus = st.conqueredCount * 10 + st.clanBuildings.length * 6;
+    const combatBonus = clan.monstersKilled * 3 + clan.duelsWon * 4;
+    const dailyBonus = clan.prestige; // preserve earned daily prestige from special buildings
+    // Floor prestige by live computed value so adding buildings/tenure immediately reflects
+    const computed = tenureBonus + territoryBonus + combatBonus;
+    clan.prestige = Math.max(dailyBonus, computed);
+  }
+}
+
+export function createClan(
+  state: GameState,
+  opts: { name: string; color: string; emblem: ClanEmblemId; enlistFee?: number; taxRate?: number }
+): Clan {
+  if (!state.clans) state.clans = [];
+  const clan: Clan = {
+    id: uid('clan'),
+    name: opts.name.trim() || `Clã ${state.clans.length + 1}`,
+    color: opts.color || '#c93c3c',
+    emblem: opts.emblem || 'wolf',
+    enlistFee: clamp(Math.round(opts.enlistFee ?? 35), 0, 250),
+    taxRate: clamp(Math.round(opts.taxRate ?? 12), 0, 40),
+    treasury: 0,
+    prestige: 0,
+    monstersKilled: 0,
+    duelsWon: 0,
+    duelsLost: 0,
+    dungeonsConquered: 0,
+    createdAtDay: state.day,
+  };
+  state.clans.push(clan);
+  addLog(state, 'build', `Novo clã fundado: "${clan.name}"! Construa uma Sede do Clã para alistar aventureiros.`);
+  sound.victory();
+  return clan;
+}
+
+export function updateClan(
+  state: GameState,
+  clanId: string,
+  patch: Partial<Pick<Clan, 'name' | 'color' | 'emblem' | 'enlistFee' | 'taxRate'>>
+): boolean {
+  const clan = getClanById(state, clanId);
+  if (!clan) return false;
+  if (patch.name !== undefined) {
+    const clean = patch.name.trim();
+    if (clean) clan.name = clean.slice(0, 28);
+  }
+  if (patch.color !== undefined) clan.color = patch.color;
+  if (patch.emblem !== undefined) clan.emblem = patch.emblem;
+  if (patch.enlistFee !== undefined) clan.enlistFee = clamp(Math.round(patch.enlistFee), 0, 250);
+  if (patch.taxRate !== undefined) clan.taxRate = clamp(Math.round(patch.taxRate), 0, 40);
+  // Immediately re-evaluate loyalty if tax rate changed
+  for (const v of state.visitors) {
+    if (v.alive && v.clanId === clanId) evaluateClanLoyalty(state, v);
+  }
+  return true;
+}
+
+export function deleteClan(state: GameState, clanId: string): boolean {
+  if (!state.clans) return false;
+  const idx = state.clans.findIndex((c) => c.id === clanId);
+  if (idx < 0) return false;
+  const [removed] = state.clans.splice(idx, 1);
+  for (const v of state.visitors) {
+    if (v.clanId === clanId) {
+      v.clanId = null;
+      v.clanJoinedAtDay = undefined;
+      v.clanLoyalty = undefined;
+      v.clanWantsSwitch = false;
+      addThought(v, `O clã ${removed.name} foi dissolvido.`, state.day);
+    }
+  }
+  for (const b of state.buildings) {
+    if (b.clanId === clanId) {
+      b.clanId = null;
+      b.conqueredAtDay = undefined;
+    }
+  }
+  addLog(state, 'warning', `O clã "${removed.name}" foi dissolvido e seus territórios foram liberados.`);
+  return true;
+}
+
+export function transferClanTreasuryToPark(
+  state: GameState,
+  clanId: string,
+  amount: number
+): { ok: boolean; transferred: number } {
+  const clan = getClanById(state, clanId);
+  if (!clan || clan.treasury <= 0) return { ok: false, transferred: 0 };
+  const transferred = Math.min(Math.round(clan.treasury), Math.max(0, Math.round(amount)));
+  if (transferred <= 0) return { ok: false, transferred: 0 };
+  clan.treasury -= transferred;
+  state.resources.gold += transferred;
+  state.totalRevenue += transferred;
+  recordGoldTx(state, transferred, 'clan', `Repasse do clã: ${clan.name}`);
+  addLog(state, 'info', `${clan.name} repassou ${formatGold(transferred)} de ouro ao cofre do parque.`);
+  sound.coin();
+  return { ok: true, transferred };
+}
+
+export function toggleClanOverlay(state: GameState): boolean {
+  state.showClanOverlay = !state.showClanOverlay;
+  return !!state.showClanOverlay;
+}
+
+export function evaluateClanLoyalty(state: GameState, v: Visitor) {
+  if (!v.clanId || !state.clans || state.clans.length === 0) {
+    v.clanWantsSwitch = false;
+    return;
+  }
+  const myClan = getClanById(state, v.clanId);
+  if (!myClan) {
+    v.clanId = null;
+    v.clanWantsSwitch = false;
+    return;
+  }
+  const myStats = getClanStats(state, myClan.id);
+  const maxOtherTerritories = state.clans
+    .filter((c) => c.id !== myClan.id)
+    .reduce((m, c) => Math.max(m, getClanStats(state, c.id).conqueredCount), 0);
+
+  let loyalty = 82;
+  // High taxes erode loyalty sharply
+  if (myClan.taxRate > 15) loyalty -= (myClan.taxRate - 15) * 2.4;
+  else if (myClan.taxRate <= 8) loyalty += 8;
+
+  // Few territories relative to rivals makes members feel weak
+  if (state.clans.length > 1) {
+    if (myStats.conqueredCount === 0 && maxOtherTerritories >= 1) loyalty -= 22;
+    else if (myStats.conqueredCount + 1 < maxOtherTerritories) loyalty -= 16;
+    else if (myStats.conqueredCount >= maxOtherTerritories && myStats.conqueredCount > 0) loyalty += 10;
+  }
+
+  // Losing 1v1 duels against rival clans hurts pride
+  if (myStats.duelsLost > myStats.duelsWon + 1) {
+    loyalty -= Math.min(28, (myStats.duelsLost - myStats.duelsWon) * 8);
+  } else if (myStats.duelsWon > myStats.duelsLost) {
+    loyalty += Math.min(12, (myStats.duelsWon - myStats.duelsLost) * 4);
+  }
+
+  // Long tenure & golden citadel anchor loyalty!
+  const tenureDays = Math.max(0, state.day - (v.clanJoinedAtDay ?? state.day));
+  loyalty += Math.min(16, tenureDays * 2);
+  if (hasClanBuilding(state, myClan.id, 'camara_tesouro_cla')) loyalty += 12;
+  if (hasClanBuilding(state, myClan.id, 'estandarte_cla')) loyalty += 6;
+
+  v.clanLoyalty = clamp(Math.round(loyalty), 0, 100);
+  v.clanWantsSwitch = v.clanLoyalty < 44 && state.clans.some((c) => c.id !== myClan.id && hasClanBuilding(state, c.id, 'sede_cla'));
+}
+
+function chooseBestClanHallForVisitor(state: GameState, v: Visitor, excludeClanId?: string | null): BuildingInstance | null {
+  if (!state.clans || state.clans.length === 0) return null;
+  const openHalls = getOpenBuildings(state, (def, b) => {
+    if (def.id !== 'sede_cla' || !b.clanId) return false;
+    if (excludeClanId && b.clanId === excludeClanId) return false;
+    const clan = getClanById(state, b.clanId);
+    if (!clan) return false;
+    return v.gold >= clan.enlistFee;
+  });
+  if (openHalls.length === 0) return null;
+
+  const scored = openHalls.map((b) => {
+    const clan = getClanById(state, b.clanId)!;
+    const st = getClanStats(state, clan.id);
+    const feePenalty = clan.enlistFee * 0.25;
+    const taxPenalty = clan.taxRate * 1.4;
+    const score =
+      60 +
+      clan.prestige * 0.3 +
+      st.conqueredCount * 14 +
+      (st.duelsWon - st.duelsLost) * 6 -
+      feePenalty -
+      taxPenalty +
+      Math.random() * 20;
+    return { b, score };
+  });
+  scored.sort((a, b) => b.score - a.score);
+  return scored[0]?.b || null;
 }
 
 export function getDefaultParkRules(): ParkRules {
@@ -363,19 +619,25 @@ export function setMonsterTint(state: GameState, monsterId: string, color?: stri
   return true;
 }
 
-export function getDungeonEffectiveStats(b: BuildingInstance) {
+export function getDungeonEffectiveStats(b: BuildingInstance, currentDay?: number) {
   const def = BUILDINGS[b.defId];
   const mergeTier = Math.max(1, Math.min(4, b.mergeTier || 1));
   const mergeBonusFloors = mergeTier - 1;
+  const isConvertedRuins = !!(def?.isConvertedRuins || b.isConvertedRuins);
+  const ruinOriginDay = isConvertedRuins ? Math.max(1, b.convertedAtDay ?? b.builtAtDay ?? currentDay ?? 1) : 0;
+  const ruinDayBonus = isConvertedRuins ? Math.min(10, Math.floor((ruinOriginDay - 1) / 3)) : 0;
+  const ruinFloorBonus = isConvertedRuins ? Math.min(3, Math.floor((ruinOriginDay - 1) / 6)) : 0;
   const extraFloors = b.extraFloors || 0;
-  const bossLevelBonus = b.bossLevelBonus || 0;
+  const bossLevelBonus = (b.bossLevelBonus || 0) + ruinDayBonus;
   const treasureLevel = b.treasureLevel || 0;
   const trapLevel = b.trapLevel || 0;
-  const floors = (def?.floors || 2) + extraFloors + mergeBonusFloors;
+  const floors = (def?.floors || 2) + extraFloors + mergeBonusFloors + ruinFloorBonus;
+  const recommendedMinLevel = (def?.recommendedMinLevel || 1) + Math.floor(ruinDayBonus * 0.65);
   const bossLevel = (def?.recommendedMinLevel || 1) + 1 + bossLevelBonus + Math.floor(mergeBonusFloors * 0.7);
-  const duration = Math.round((def?.serviceDuration || 10) + extraFloors * 3.8 + mergeBonusFloors * 1.5);
-  const rewardMult = 1 + treasureLevel * 0.28 + extraFloors * 0.14 + mergeBonusFloors * 0.25;
-  const trapDc = 10 + Math.floor(floors * 0.8) + trapLevel * 2;
+  const duration = Math.round((def?.serviceDuration || 10) + (extraFloors + ruinFloorBonus) * 3.2 + mergeBonusFloors * 1.5);
+  const rewardMult =
+    1 + treasureLevel * 0.28 + extraFloors * 0.14 + mergeBonusFloors * 0.25 + ruinDayBonus * 0.15;
+  const trapDc = 10 + Math.floor(floors * 0.8) + trapLevel * 2 + Math.floor(ruinDayBonus * 0.5);
   return {
     floors,
     extraFloors,
@@ -386,9 +648,16 @@ export function getDungeonEffectiveStats(b: BuildingInstance) {
     duration,
     rewardMult,
     trapDc,
+    isConvertedRuins,
+    ruinOriginDay,
+    ruinDayBonus,
+    ruinFloorBonus,
+    recommendedMinLevel,
     rewardMin: Math.round((def?.rewardGoldMin || 40) * rewardMult),
     rewardMax: Math.round((def?.rewardGoldMax || 80) * rewardMult),
-    essenceDrop: (def?.essenceDrop || 1) + Math.floor((treasureLevel + extraFloors + mergeBonusFloors) / 2),
+    essenceDrop:
+      (def?.essenceDrop || 1) +
+      Math.floor((treasureLevel + extraFloors + mergeBonusFloors + ruinDayBonus) / 2),
   };
 }
 
@@ -1277,6 +1546,8 @@ export function createInitialGameState(difficulty: Difficulty = 'normal'): GameS
     bankruptDays: 0,
     departuresCount: 0,
     dailyUpkeepPaidDay: 1,
+    clans: [],
+    showClanOverlay: false,
     season: 'primavera',
     weather: 'sol',
     dailyRevenueAccum: 0,
@@ -3094,13 +3365,20 @@ export function upgradeMonsterGear(
   }
 }
 
+function getAliveAverageHeroLevel(state: GameState): number {
+  const alive = state.visitors.filter((v) => v.alive);
+  if (alive.length === 0) return 1;
+  return alive.reduce((sum, v) => sum + v.level, 0) / alive.length;
+}
+
 export function ensureEventQueue(state: GameState): MonsterKind[] {
   if (!Array.isArray(state.eventQueue)) {
     state.eventQueue = [];
   }
-  const eligible = EVENT_MONSTER_POOL.filter((e) => state.parkPrestige >= e.minPrestige).map(
-    (e) => e.kind
-  );
+  const avgHeroLevel = getAliveAverageHeroLevel(state);
+  const eligible = EVENT_MONSTER_POOL.filter(
+    (e) => state.parkPrestige >= e.minPrestige && avgHeroLevel >= e.minAvgLevel
+  ).map((e) => e.kind);
   const pool: MonsterKind[] = eligible.length > 0 ? eligible : ['slime', 'lobo'];
   while (state.eventQueue.length < 5) {
     state.eventQueue.push(pick(pool));
@@ -3109,14 +3387,17 @@ export function ensureEventQueue(state: GameState): MonsterKind[] {
 }
 
 export function getEventMonsterQueue(state: GameState) {
+  const avgHeroLevel = getAliveAverageHeroLevel(state);
   return {
     queue: Array.isArray(state.eventQueue) ? state.eventQueue.slice(0, 8) : [],
     nextTimer: Math.max(0, state.nextEventTimer),
     paused: !!state.eventQueuePaused,
     hasActiveEvent: state.monsters.some((m) => m.isEvent),
+    waveCount: state.eventWaveCount || 0,
+    avgHeroLevel,
     pool: EVENT_MONSTER_POOL.map((e) => ({
       ...e,
-      unlocked: state.parkPrestige >= e.minPrestige,
+      unlocked: state.parkPrestige >= e.minPrestige && avgHeroLevel >= e.minAvgLevel,
     })),
   };
 }
@@ -3183,18 +3464,17 @@ export function triggerMonsterEvent(state: GameState): boolean {
   const spawnPool = validCandidates.length > 0 ? validCandidates : candidates;
 
   const isHardcore = state.difficulty === 'hardcore';
-  const aliveHeroes = state.visitors.filter((v) => v.alive);
-  const avgHeroLevel =
-    aliveHeroes.length > 0
-      ? aliveHeroes.reduce((sum, v) => sum + v.level, 0) / aliveHeroes.length
-      : 1;
+  const avgHeroLevel = getAliveAverageHeroLevel(state);
+  const nextWave = (state.eventWaveCount || 0) + 1;
+  state.eventWaveCount = nextWave;
+  const isBossWave = nextWave % 4 === 0 && avgHeroLevel >= 2;
   // Limita invasores conforme prestígio e nível médio dos bandos (sem picos injustos no começo!)
   const maxByProgress = Math.max(
     1,
     Math.floor((avgHeroLevel - 1) * 0.5 + state.parkPrestige / 160)
   );
   const count =
-    chosenDef.isCalamity || chosenKind === 'dragao' || chosenKind === 'golem' || chosenKind === 'verme_deserto'
+    isBossWave || chosenDef.isCalamity || chosenKind === 'dragao' || chosenKind === 'golem' || chosenKind === 'verme_deserto'
       ? 1
       : isHardcore && state.day >= 3
       ? 2
@@ -3206,22 +3486,30 @@ export function triggerMonsterEvent(state: GameState): boolean {
   for (let i = 0; i < count; i++) {
     const spot = pick(spawnPool);
     const mon = createMonsterUnit(chosenKind, spot.x, spot.y, true);
+    const bossBump = isBossWave ? 1 : 0;
     const cappedLevel = Math.max(
       1,
-      Math.min(
-        Math.max(1, Math.round(avgHeroLevel + (isHardcore ? 2 : 0))),
-        chosenDef.baseLevel + Math.floor(state.parkPrestige / 140)
-      )
+      isBossWave
+        ? Math.round(avgHeroLevel + (isHardcore ? 2 : 1))
+        : Math.min(
+            Math.max(1, Math.round(avgHeroLevel + (isHardcore ? 2 : 0))),
+            chosenDef.baseLevel + Math.floor(state.parkPrestige / 140)
+          )
     );
     mon.level = cappedLevel;
+    if (isBossWave && !chosenDef.isCalamity) {
+      mon.name = `Chefe ${chosenDef.name}`;
+    }
     mon.packSize =
-      chosenDef.isCalamity || chosenKind === 'dragao' || chosenKind === 'golem' || chosenKind === 'verme_deserto'
+      isBossWave || chosenDef.isCalamity || chosenKind === 'dragao' || chosenKind === 'golem' || chosenKind === 'verme_deserto'
         ? 1
         : Math.min(isHardcore ? 3 : 2, maxByProgress);
-    mon.weaponLevel = chosenDef.isCalamity ? 2 : Math.min(3, Math.max(1, Math.floor(avgHeroLevel / 4) + 1));
-    mon.armorLevel = chosenDef.isCalamity ? 2 : Math.min(3, Math.max(1, Math.floor(avgHeroLevel / 4) + 1));
+    mon.weaponLevel = chosenDef.isCalamity ? 2 : Math.min(3, Math.max(1, Math.floor(avgHeroLevel / 4) + 1 + bossBump));
+    mon.armorLevel = chosenDef.isCalamity ? 2 : Math.min(3, Math.max(1, Math.floor(avgHeroLevel / 4) + 1 + bossBump));
+    const bossHpMult = isBossWave && !chosenDef.isCalamity ? 1.45 : 1;
     mon.maxHp = Math.round(
       chosenDef.baseHp *
+        bossHpMult *
         (0.75 + cappedLevel * 0.16) *
         (1 + (mon.armorLevel - 1) * 0.18) *
         (isHardcore ? 1.15 : state.difficulty === 'bebezinho' ? 0.55 : 0.85)
@@ -3229,31 +3517,37 @@ export function triggerMonsterEvent(state: GameState): boolean {
     mon.hp = mon.maxHp;
     state.monsters.push(mon);
     spawned.push(mon);
-    spawnParticles(state, spot.x, spot.y, 'blood', chosenDef.isCalamity ? 16 : 10, chosenDef.isCalamity ? '#d46bff' : '#ff5c45');
+    spawnParticles(state, spot.x, spot.y, 'blood', chosenDef.isCalamity || isBossWave ? 16 : 10, chosenDef.isCalamity ? '#d46bff' : isBossWave ? '#ffb347' : '#ff5c45');
     addFloat(
       state,
       isWide ? spot.x + 0.5 : spot.x,
       spot.y,
-      chosenDef.isCalamity ? 'CALAMIDADE!' : 'INVASÃO!',
-      chosenDef.isCalamity ? '#f2a6ff' : '#ff6b54',
-      chosenDef.isCalamity ? 68 : 52
+      chosenDef.isCalamity ? 'CALAMIDADE!' : isBossWave ? `CHEFE Nv.${cappedLevel}!` : 'INVASÃO!',
+      chosenDef.isCalamity ? '#f2a6ff' : isBossWave ? '#ffd166' : '#ff6b54',
+      chosenDef.isCalamity || isBossWave ? 68 : 52
     );
   }
 
   const label = chosenDef.isCalamity
-    ? `CALAMIDADE: ${chosenDef.name}!`
-    : `Ataque de ${chosenDef.name}!`;
+    ? `CALAMIDADE: ${chosenDef.name} (Nv.${spawned[0].level})!`
+    : isBossWave
+    ? `CHEFE DE INVASÃO: ${spawned[0].name} (Nv.${spawned[0].level})!`
+    : `Ataque de ${chosenDef.name} (Nv.${spawned[0].level})!`;
   state.activeEventLabel = label;
   state.nextEventTimer = Math.max(18, Math.round(randRange(95, 135) * DIFFICULTIES[state.difficulty].eventIntervalMult));
   addLog(
     state,
     'warning',
-    `EVENTO: ${label} ${chosenDef.isCalamity ? 'Todos os heróis disponíveis foram convocados!' : 'Aventureiros próximos estão se reunindo para defender o parque!'}`
+    `ONDA ${nextWave}: ${label} (Nível médio do parque: ${avgHeroLevel.toFixed(1)}) ${
+      chosenDef.isCalamity || isBossWave
+        ? 'Heróis disponíveis foram convocados para o confronto!'
+        : 'Aventureiros próximos estão se reunindo para defender o parque!'
+    }`
   );
   sound.unlockDungeon();
 
   // Rally nearby alive land adventurers to surround the threat together!
-  rallyAdventurersToMonster(state, spawned[0], chosenDef.isCalamity ? 12 : 6);
+  rallyAdventurersToMonster(state, spawned[0], chosenDef.isCalamity ? 12 : isBossWave ? 9 : 6);
   return true;
 }
 
@@ -3485,6 +3779,13 @@ function resolveMonsterSkirmish(state: GameState, m: MonsterUnit, fighters: Visi
       r.renown = (r.renown || 0) + renownGain;
       r.prestige += m.isCalamity ? 30 : m.isEvent ? 14 : 5;
       r.monstersDefeated = (r.monstersDefeated || 0) + 1;
+      if (r.clanId) {
+        const clan = getClanById(state, r.clanId);
+        if (clan) {
+          clan.monstersKilled += 1;
+          clan.prestige += m.isCalamity ? 12 : m.isEvent ? 6 : 3;
+        }
+      }
       if (m.isCalamity) {
         grantEarnedTitle(state, r, 'Matador de Calamidades', 6);
       } else if (m.isEvent) {
@@ -3584,12 +3885,15 @@ function chooseDungeonForVisitor(state: GameState, v: Visitor): BuildingInstance
   const scored = dungeons
     .map((b) => {
       const def = BUILDINGS[b.defId];
-      const baseMin = def.recommendedMinLevel || 1;
+      const dStats = getDungeonEffectiveStats(b, state.day);
       const effectiveMinL =
-        baseMin +
+        dStats.recommendedMinLevel +
         Math.floor((b.extraFloors || 0) * 0.5) +
         Math.floor((b.bossLevelBonus || 0) * 0.4);
-      const maxL = (def.recommendedMaxLevel || 4) + Math.floor((b.extraFloors || 0) * 0.5);
+      const maxL =
+        (def.recommendedMaxLevel || 4) +
+        dStats.ruinDayBonus +
+        Math.floor((b.extraFloors || 0) * 0.5);
 
       // Hard rule: never enter a dungeon above the hero's level!
       if (v.level < effectiveMinL) return null;
@@ -3602,6 +3906,12 @@ function chooseDungeonForVisitor(state: GameState, v: Visitor): BuildingInstance
       else if (v.level > maxL + 1) score -= (v.level - maxL) * 10;
       if (def.recommendedTier?.includes(v.tier)) score += 25;
       score += (def.floors || 1) * 4;
+      // Clan members eagerly target unconquered or rival-dominated dungeons!
+      if (v.clanId && state.clans && state.clans.length > 0) {
+        if (!b.clanId) score += 28;
+        else if (b.clanId !== v.clanId) score += 42;
+        else score -= 12;
+      }
       return { b, score: score + Math.random() * 14 };
     })
     .filter((entry): entry is { b: BuildingInstance; score: number } => !!entry);
@@ -3705,6 +4015,44 @@ function chooseNextAction(state: GameState, v: Visitor) {
     );
     v.path = findPath(state, v.x, v.y, state.gatePos.x, state.gatePos.y);
     return;
+  }
+
+  // 0a. Clan enlistment & switching (only active when clans exist with an open Sede do Clã!)
+  if (state.clans && state.clans.length > 0 && v.parkTime > 8) {
+    if (!v.clanId && Math.random() < 0.34) {
+      const hall = chooseBestClanHallForVisitor(state, v);
+      if (hall) {
+        const clan = getClanById(state, hall.clanId);
+        v.desireLabel = `Alistar-se no clã ${clan?.name || ''}`;
+        sendVisitorToBuilding(state, v, hall, `Alistando-se em ${clan?.name || 'clã'}`);
+        v.thoughtIcon = 'camp';
+        v.thoughtIconTimer = 3.5;
+        return;
+      }
+    } else if (v.clanId && v.clanWantsSwitch && (v.clanSwitchCooldown || 0) <= state.day && Math.random() < 0.42) {
+      const newHall = chooseBestClanHallForVisitor(state, v, v.clanId);
+      if (newHall) {
+        const targetClan = getClanById(state, newHall.clanId);
+        addThought(v, `Meu clã atual não me representa mais. Vou tentar entrar em ${targetClan?.name || 'outro clã'}!`, state.day);
+        sendVisitorToBuilding(state, v, newHall, `Trocando para ${targetClan?.name || 'novo clã'}`);
+        v.thoughtIcon = 'camp';
+        v.thoughtIconTimer = 3.5;
+        return;
+      }
+    } else if (v.clanId && Math.random() < 0.08) {
+      const specialClanBld = getOpenBuildings(
+        state,
+        (def, b) =>
+          !!def.isClanBuilding &&
+          def.id !== 'sede_cla' &&
+          b.clanId === v.clanId
+      );
+      if (specialClanBld.length > 0) {
+        const chosen = pick(specialClanBld);
+        sendVisitorToBuilding(state, v, chosen, `Visitando ${BUILDINGS[chosen.defId].shortName}`);
+        return;
+      }
+    }
   }
 
   // 0. Fight active land monsters ONLY when level-appropriate (interest increases with v.level >= m.level)
@@ -4442,7 +4790,7 @@ function resolveDungeonRaid(state: GameState, dungeon: BuildingInstance, raiders
   if (aliveRaiders.length === 0) return;
 
   dungeon.raidFlash = 1.6;
-  const dStats = getDungeonEffectiveStats(dungeon);
+  const dStats = getDungeonEffectiveStats(dungeon, state.day);
   const floors = dStats.floors;
   const boss = `${def.bossName || 'Chefe Sombrio'}${dStats.bossLevelBonus > 0 ? ` Nv.${dStats.bossLevel}` : ''}`;
   const diff = DIFFICULTIES[state.difficulty];
@@ -4553,6 +4901,34 @@ function resolveDungeonRaid(state: GameState, dungeon: BuildingInstance, raiders
       dungeon.id,
       'building'
     );
+    // Clan territorial dominion: dungeon falls under the banner of the victorious clan!
+    if (state.clans && state.clans.length > 0) {
+      const clanRaider = aliveRaiders.find((r) => r.clanId && getClanById(state, r.clanId));
+      if (clanRaider && clanRaider.clanId) {
+        const prevClanId = dungeon.clanId;
+        const winClan = getClanById(state, clanRaider.clanId)!;
+        if (prevClanId !== winClan.id) {
+          dungeon.clanId = winClan.id;
+          dungeon.conqueredAtDay = state.day;
+          winClan.dungeonsConquered += 1;
+          winClan.prestige += prevClanId ? 18 : 12;
+          const prevClan = prevClanId ? getClanById(state, prevClanId) : null;
+          addFloat(state, dungeon.x, dungeon.y - 0.55, `⚑ ${winClan.name}!`, winClan.color, 64);
+          addLog(
+            state,
+            'victory',
+            prevClan
+              ? `DOMÍNIO: ${winClan.name} tomou ${def.name} das mãos de ${prevClan.name}!`
+              : `DOMÍNIO: ${winClan.name} conquistou ${def.name} e hasteou sua bandeira!`,
+            dungeon.id,
+            'building'
+          );
+          recalculateClanPrestige(state);
+        } else {
+          winClan.prestige += 4;
+        }
+      }
+    }
     checkDungeonUnlocks(state);
     recalculateParkPrestige(state);
   } else {
@@ -4630,13 +5006,15 @@ function resolveDuel(state: GameState, a: Visitor, b: Visitor) {
 
   const aAttr = attrFor(a);
   const bAttr = attrFor(b);
+  const aClanBonus = a.clanId && hasClanBuilding(state, a.clanId, 'quartel_cla') ? 2 : 0;
+  const bClanBonus = b.clanId && hasClanBuilding(state, b.clanId, 'quartel_cla') ? 2 : 0;
   const aRoll = recordDiceRoll(
     state,
     a,
     `Duelo vs ${b.name}`,
     aAttr,
     12 + Math.floor(b.level / 2),
-    a.faction === 'sombra' ? 2 : 0
+    (a.faction === 'sombra' ? 2 : 0) + aClanBonus
   );
   const bRoll = recordDiceRoll(
     state,
@@ -4644,7 +5022,7 @@ function resolveDuel(state: GameState, a: Visitor, b: Visitor) {
     `Duelo vs ${a.name}`,
     bAttr,
     12 + Math.floor(a.level / 2),
-    b.faction === 'sombra' ? 2 : 0
+    (b.faction === 'sombra' ? 2 : 0) + bClanBonus
   );
   const aScore = aRoll.total + getVisitorPower(a) * 0.08;
   const bScore = bRoll.total + getVisitorPower(b) * 0.08;
@@ -4660,6 +5038,19 @@ function resolveDuel(state: GameState, a: Visitor, b: Visitor) {
     grantEarnedTitle(state, winner, 'Duelista Invicto', 2);
   }
   loser.duelsLost = (loser.duelsLost || 0) + 1;
+
+  // Clan 1v1 dispute tracking
+  if (winner.clanId && loser.clanId && winner.clanId !== loser.clanId) {
+    const wClan = getClanById(state, winner.clanId);
+    const lClan = getClanById(state, loser.clanId);
+    if (wClan && lClan) {
+      wClan.duelsWon += 1;
+      wClan.prestige += 5;
+      lClan.duelsLost += 1;
+      evaluateClanLoyalty(state, winner);
+      evaluateClanLoyalty(state, loser);
+    }
+  }
   winner.xp += wasRivalMatch ? 42 : 28;
   loser.xp += 14;
   winner.renown = (winner.renown || 0) + (wasRivalMatch ? 4 : 2);
@@ -4938,6 +5329,7 @@ function finishBuildingVisit(state: GameState, v: Visitor, b: BuildingInstance) 
           const ruinDef = BUILDINGS[def.ruinDungeonId];
           b.defId = ruinDef.id;
           b.isConvertedRuins = true;
+          b.convertedAtDay = state.day;
           b.mergeTier = 1;
           b.fee = ruinDef.defaultFee;
           b.isOpen = true;
@@ -4978,13 +5370,14 @@ function finishBuildingVisit(state: GameState, v: Visitor, b: BuildingInstance) 
             }
           }
 
+          const ruinStats = getDungeonEffectiveStats(b, state.day);
           addThought(v, `Fui o último trabalhador! ${oldName} colapsou em ${ruinDef.name}!`, state.day);
           spawnParticles(state, b.x, b.y, 'smoke', 16, ruinDef.accentColor);
-          addFloat(state, b.x, b.y - 0.3, `${ruinDef.name}!`, '#f59e0b', 58);
+          addFloat(state, b.x, b.y - 0.3, `${ruinDef.name} Nv.${ruinStats.bossLevel}!`, '#f59e0b', 58);
           addLog(
             state,
             'warning',
-            `${oldName} esgotou todos os recursos e se transformou na masmorra "${ruinDef.name}" (dificuldade média, Nv.3+)!`,
+            `${oldName} esgotou todos os recursos e virou "${ruinDef.name}" (${ruinStats.floors} and., Chefe Nv.${ruinStats.bossLevel}, escalada pelo Dia ${state.day})!`,
             b.id,
             'building'
           );
@@ -4995,6 +5388,63 @@ function finishBuildingVisit(state: GameState, v: Visitor, b: BuildingInstance) 
     } else {
       v.mood = clamp(v.mood - 6, 5, 100);
       addThought(v, `O parque está sem ouro para pagar meu salário em ${def.shortName}.`, state.day);
+    }
+  } else if (def.isClanBuilding && b.clanId) {
+    const clan = getClanById(state, b.clanId);
+    if (clan) {
+      if (def.id === 'sede_cla') {
+        const switching = !!v.clanId && v.clanId !== clan.id;
+        if (!v.clanId || (switching && v.clanWantsSwitch)) {
+          if (v.gold >= clan.enlistFee) {
+            const oldClan = v.clanId ? getClanById(state, v.clanId) : null;
+            v.gold -= clan.enlistFee;
+            clan.treasury += clan.enlistFee;
+            v.clanId = clan.id;
+            v.clanJoinedAtDay = state.day;
+            v.clanLoyalty = 84;
+            v.clanWantsSwitch = false;
+            v.clanSwitchCooldown = state.day + 2;
+            v.cloakColor = clan.color;
+            v.mood = clamp(v.mood + 14, 0, 100);
+            addFloat(state, b.x, b.y, `⚑ ${clan.name}`, clan.color, 52);
+            addThought(
+              v,
+              oldClan
+                ? `Deixei ${oldClan.name} e me alistei em ${clan.name} (${clan.enlistFee}o)!`
+                : `Me alistei no clã ${clan.name} pela taxa de ${clan.enlistFee}o!`,
+              state.day
+            );
+            addLog(
+              state,
+              'info',
+              oldClan
+                ? `${v.name} deixou ${oldClan.name} e se alistou em ${clan.name} (+${clan.enlistFee}o ao cofre do clã).`
+                : `${v.name} se alistou no clã ${clan.name} (+${clan.enlistFee}o ao cofre do clã).`,
+              v.id,
+              'visitor'
+            );
+            sound.coin();
+            recalculateClanPrestige(state);
+          }
+        } else {
+          v.mood = clamp(v.mood + 8, 0, 100);
+          v.energy = clamp(v.energy + 22, 0, 100);
+          addThought(v, `Descansei e conversei com irmãos de ${clan.name}.`, state.day);
+        }
+      } else if (def.id === 'estandarte_cla') {
+        v.mood = clamp(v.mood + 20, 0, 100);
+        v.clanLoyalty = clamp((v.clanLoyalty ?? 75) + 12, 0, 100);
+        addThought(v, `O Estandarte de ${clan.name} inspirou minha coragem!`, state.day);
+      } else if (def.id === 'quartel_cla') {
+        v.xp += 35;
+        v.mood = clamp(v.mood + 10, 0, 100);
+        levelUpIfReady(state, v);
+        addThought(v, `Treinei técnicas de guerra no Salão de ${clan.name}!`, state.day);
+      } else if (def.id === 'camara_tesouro_cla') {
+        v.mood = clamp(v.mood + 18, 0, 100);
+        v.clanLoyalty = clamp((v.clanLoyalty ?? 75) + 16, 0, 100);
+        addThought(v, `A Cidadela Dourada de ${clan.name} me dá orgulho!`, state.day);
+      }
     }
   } else if (def.category === 'camp') {
     if (def.id === 'fogueira') {
@@ -5575,6 +6025,25 @@ export function stepSimulation(state: GameState, rawDt: number) {
       );
     }
     checkBadges(state);
+    // Daily clan progression: tenure prestige, unique building prestige/treasury bonuses, loyalty checks
+    if (state.clans && state.clans.length > 0) {
+      for (const clan of state.clans) {
+        let dailyPrestige = 0;
+        let dailyGoldBonus = 0;
+        for (const cb of state.buildings) {
+          if (cb.clanId !== clan.id || !cb.isOpen) continue;
+          const cDef = BUILDINGS[cb.defId];
+          if (cDef?.clanBonusPrestigeDaily) dailyPrestige += cDef.clanBonusPrestigeDaily;
+          if (cb.defId === 'camara_tesouro_cla') dailyGoldBonus += 40;
+        }
+        clan.prestige += dailyPrestige;
+        if (dailyGoldBonus > 0) clan.treasury += dailyGoldBonus;
+      }
+      recalculateClanPrestige(state);
+      for (const v of state.visitors) {
+        if (v.alive && v.clanId) evaluateClanLoyalty(state, v);
+      }
+    }
     // Snapshot previous day's financial history before starting new day
     const totalRevAll = state.buildings.reduce((s, b) => s + Math.round(b.totalRevenue || 0), 0);
     const totalExpAll = state.buildings.reduce(
@@ -5647,8 +6116,9 @@ export function stepSimulation(state: GameState, rawDt: number) {
       // Escalating faster raids the longer the monster remains alive!
       m.damageTimer = Math.max(5.5, 13 - Math.min(7, age / 25));
 
-      // Steal gold, and increasingly materials & essence
-      const wantGold = Math.round((8 + m.level * 5 * m.packSize) * scale);
+      // Steal gold, and increasingly materials & essence (softened on early days so Lv.1 parks recover fairly)
+      const earlyMult = state.day <= 3 && m.level <= 2 ? 0.65 : 1;
+      const wantGold = Math.round((6 + m.level * 4.5 * m.packSize) * scale * earlyMult);
       const takenGold = Math.min(state.resources.gold, wantGold);
       if (takenGold > 0) {
         state.resources.gold -= takenGold;
@@ -6365,7 +6835,13 @@ export function placeSand(state: GameState, x: number, y: number): boolean {
   return placeFloor(state, x, y, 'sand');
 }
 
-export function canPlaceBuilding(state: GameState, defId: string, x: number, y: number): { ok: boolean; reason?: string } {
+export function canPlaceBuilding(
+  state: GameState,
+  defId: string,
+  x: number,
+  y: number,
+  clanId?: string | null
+): { ok: boolean; reason?: string } {
   const def = BUILDINGS[defId];
   if (!def || def.isSpecial) return { ok: false, reason: 'Construção inválida.' };
   const t = state.tiles[y]?.[x];
@@ -6378,6 +6854,25 @@ export function canPlaceBuilding(state: GameState, defId: string, x: number, y: 
       return { ok: false, reason: 'Não é possível construir sobre um buraco.' };
     }
     return { ok: false, reason: 'Terreno já ocupado.' };
+  }
+  if (def.isClanBuilding) {
+    const clan = getClanById(state, clanId);
+    if (!clan) return { ok: false, reason: 'Selecione um clã na aba Clãs primeiro.' };
+    if ((def.clanPrestigeReq || 0) > clan.prestige) {
+      return {
+        ok: false,
+        reason: `Requer ${def.clanPrestigeReq} de prestígio do clã (atual: ${clan.prestige}).`,
+      };
+    }
+    if ((def.clanTreasuryCost || 0) > 0) {
+      if (clan.treasury < (def.clanTreasuryCost || 0)) {
+        return {
+          ok: false,
+          reason: `O cofre de ${clan.name} precisa de ${def.clanTreasuryCost}o (tem ${Math.round(clan.treasury)}o).`,
+        };
+      }
+      return { ok: true };
+    }
   }
   if (def.isBoatDock && !hasAdjacentWater(state, x, y)) {
     return { ok: false, reason: 'O Cais de Barcos precisa ficar ao lado da água!' };
@@ -6538,20 +7033,28 @@ export function placeBuilding(
   state: GameState,
   defId: string,
   x: number,
-  y: number
+  y: number,
+  clanId?: string | null
 ): { ok: boolean; building?: BuildingInstance; reason?: string; merged?: boolean } {
-  const check = canPlaceBuilding(state, defId, x, y);
+  const check = canPlaceBuilding(state, defId, x, y, clanId);
   if (!check.ok) {
     sound.error();
     return check;
   }
   const def = BUILDINGS[defId];
-  const cost = getBuildingCost(def, state.difficulty);
-  deductResources(state.resources, cost);
-  if (cost.gold > 0) recordGoldTx(state, -cost.gold, 'build', `Construção: ${def.shortName}`);
+  const clan = def.isClanBuilding ? getClanById(state, clanId) : null;
+  const usesClanTreasury = !!(def.isClanBuilding && (def.clanTreasuryCost || 0) > 0 && clan);
 
-  // Auto-merge with an adjacent identical building (same defId, tier < 4), NEVER for decor/trees!
-  if (!def.isSpecial && def.category !== 'decor') {
+  if (usesClanTreasury && clan) {
+    clan.treasury -= def.clanTreasuryCost || 0;
+  } else {
+    const cost = getBuildingCost(def, state.difficulty);
+    deductResources(state.resources, cost);
+    if (cost.gold > 0) recordGoldTx(state, -cost.gold, 'build', `Construção: ${def.shortName}`);
+  }
+
+  // Auto-merge with an adjacent identical building (same defId, tier < 4), NEVER for decor/trees/clan buildings!
+  if (!def.isSpecial && def.category !== 'decor' && !def.isClanBuilding) {
     const dirs = [
       [1, 0],
       [-1, 0],
@@ -6585,9 +7088,32 @@ export function placeBuilding(
   const b = placeStarterBuilding(state, defId, x, y);
   if (!b) return { ok: false, reason: 'Falha ao posicionar.' };
   b.builtAtDay = state.day;
-  spawnParticles(state, x, y, 'sparkle', 8, '#f0d28b');
-  addFloat(state, x, y, `-${cost.gold} Ouro`, '#f2b86d', 40);
-  addLog(state, 'build', `Construído: ${def.name}.`, b.id, 'building');
+  if (def.isClanBuilding && clan) {
+    b.clanId = clan.id;
+    b.bannerColor = clan.color;
+    recalculateClanPrestige(state);
+    spawnParticles(state, x, y, 'sparkle', 12, clan.color);
+    addFloat(
+      state,
+      x,
+      y,
+      usesClanTreasury ? `${clan.name} (-${def.clanTreasuryCost}o clã)` : `${clan.name}: Sede!`,
+      clan.color,
+      46
+    );
+    addLog(
+      state,
+      'build',
+      `Clã ${clan.name} ergueu ${def.name}!`,
+      b.id,
+      'building'
+    );
+  } else {
+    const cost = getBuildingCost(def, state.difficulty);
+    spawnParticles(state, x, y, 'sparkle', 8, '#f0d28b');
+    addFloat(state, x, y, `-${cost.gold} Ouro`, '#f2b86d', 40);
+    addLog(state, 'build', `Construído: ${def.name}.`, b.id, 'building');
+  }
   sound.build();
   recalculateParkPrestige(state);
   return { ok: true, building: b };
@@ -6745,6 +7271,8 @@ export function makeSnapshot(state: GameState): UISnapshot {
     closedRosterCount: Array.isArray(state.closedRoster) ? state.closedRoster.length : 0,
     unlockedBadges: Array.isArray(state.unlockedBadges) ? [...state.unlockedBadges] : [],
     tutorialDismissed: !!state.tutorialDismissed,
+    clanCount: (state.clans || []).length,
+    showClanOverlay: !!state.showClanOverlay,
     isTutorial: !!state.isTutorial,
     tutorialId: state.tutorialId,
   };
@@ -6821,7 +7349,9 @@ function hydrateLoadedState(parsed: GameState): GameState | null {
   if (parsed.nextEventTimer === undefined) parsed.nextEventTimer = 95;
   if (parsed.activeEventLabel === undefined) parsed.activeEventLabel = null;
   if (parsed.eventQueuePaused === undefined) parsed.eventQueuePaused = false;
-  if (!Array.isArray(parsed.eventQueue)) parsed.eventQueue = [];
+  if (!parsed.eventQueue) parsed.eventQueue = [];
+  if (!Array.isArray(parsed.clans)) parsed.clans = [];
+  if (parsed.showClanOverlay === undefined) parsed.showClanOverlay = false;
   if (!parsed.parkRules) parsed.parkRules = getDefaultParkRules();
   if (!parsed.huntStats) parsed.huntStats = getDefaultHuntStats();
   if (parsed.bankruptDays === undefined) parsed.bankruptDays = 0;

@@ -147,6 +147,34 @@ export type FactionId = 'alvorecer' | 'sombra' | 'mata';
 
 export type SeasonId = 'primavera' | 'verao' | 'outono' | 'inverno';
 
+export type ClanEmblemId =
+  | 'wolf'
+  | 'lion'
+  | 'bear'
+  | 'eagle'
+  | 'stag'
+  | 'fox'
+  | 'serpent'
+  | 'dragon'
+  | 'owl'
+  | 'boar';
+
+export interface Clan {
+  id: string;
+  name: string;
+  color: string;
+  emblem: ClanEmblemId;
+  enlistFee: number;
+  taxRate: number; // 0..40 (% collected from members' loot)
+  treasury: number;
+  prestige: number;
+  monstersKilled: number;
+  duelsWon: number;
+  duelsLost: number;
+  dungeonsConquered: number;
+  createdAtDay: number;
+}
+
 export type WeatherId = 'sol' | 'chuva' | 'neblina' | 'tempestade' | 'neve';
 
 export interface DailyHistoryEntry {
@@ -296,6 +324,11 @@ export interface BuildingDef {
   resourceUnit?: 'o' | 'm' | 'e';
   ruinDungeonId?: string;
   isConvertedRuins?: boolean;
+  // Clan system buildings
+  isClanBuilding?: boolean;
+  clanPrestigeReq?: number;
+  clanTreasuryCost?: number;
+  clanBonusPrestigeDaily?: number;
   accentColor: string;
 }
 
@@ -368,6 +401,10 @@ export interface BuildingInstance {
   resourceExtracted?: number;
   resourceHalfWarned?: boolean;
   isConvertedRuins?: boolean;
+  convertedAtDay?: number;
+  // Clan ownership / territorial dominion (dungeons conquered or clan halls/structures)
+  clanId?: string | null;
+  conqueredAtDay?: number;
   // Closed by monster event alert / manual reason
   closedByEvent?: boolean;
   closedReason?: string;
@@ -565,6 +602,12 @@ export interface Visitor {
   wantsToLeave: boolean;
   parkTime: number;
   inParkActionCount: number;
+  // Clan affiliation & loyalty
+  clanId?: string | null;
+  clanJoinedAtDay?: number;
+  clanLoyalty?: number;
+  clanWantsSwitch?: boolean;
+  clanSwitchCooldown?: number;
 }
 
 export interface Party {
@@ -674,6 +717,9 @@ export interface GameState {
   activeEventLabel: string | null;
   eventQueue?: MonsterKind[];
   eventQueuePaused?: boolean;
+  eventWaveCount?: number;
+  clans?: Clan[];
+  showClanOverlay?: boolean;
   parkRules: ParkRules;
   huntStats: HuntStats;
   dailyUpkeepPaidDay: number;
@@ -745,7 +791,8 @@ export type GoldTxCategory =
   | 'expansion'
   | 'upgrade'
   | 'monster'
-  | 'theft';
+  | 'theft'
+  | 'clan';
 
 export interface GoldTransaction {
   id: string;
@@ -884,4 +931,6 @@ export interface UISnapshot {
   tutorialDismissed: boolean;
   isTutorial?: boolean;
   tutorialId?: TutorialScenarioId;
+  clanCount?: number;
+  showClanOverlay?: boolean;
 }

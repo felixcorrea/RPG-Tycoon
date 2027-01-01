@@ -27,6 +27,7 @@ import {
   MONSTER_DEFS,
   formatGold,
 } from '../game/catalog';
+import { ClanEmblem } from './ClanEmblem';
 import { GoldAmount } from './GoldAmount';
 import {
   canAfford,
@@ -34,6 +35,7 @@ import {
   getAttrMod,
   getBuildingDisplayName,
   getBuildingEffectiveStats,
+  getClanById,
   getDungeonEffectiveStats,
   getDungeonUnlockStatus,
   getDungeonUpgradeCosts,
@@ -241,6 +243,25 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               <div className="text-[10.5px] text-[#755c3c]">
                 {v.race} · {v.gender}
               </div>
+              {v.clanId && (() => {
+                const clan = getClanById(gameState, v.clanId);
+                if (!clan) return null;
+                const tenure = Math.max(0, gameState.day - (v.clanJoinedAtDay ?? gameState.day));
+                const loyalty = v.clanLoyalty ?? 80;
+                return (
+                  <div className="mt-1 inline-flex items-center gap-1.5 px-1.5 py-0.5 bg-black/10 border border-[#9c7d48]/45 text-[10px]">
+                    <ClanEmblem emblem={clan.emblem} color={clan.color} size={15} />
+                    <span className="font-semibold text-[#3d2518]">{clan.name}</span>
+                    <span className="font-mono-num text-[#634c2e]">{tenure}d</span>
+                    <span className={`font-mono-num font-bold ${loyalty < 45 ? 'text-rose-800' : 'text-emerald-900'}`}>
+                      {loyalty}%
+                    </span>
+                    {v.clanWantsSwitch && (
+                      <span className="text-[9px] text-rose-800 font-bold">⇄</span>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
             <div className="flex items-center gap-0.5 shrink-0">
               {v.alive && gameState.tiles[Math.round(v.y)]?.[Math.round(v.x)]?.unlocked && (
@@ -669,7 +690,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     const unlocksNextDef = unlocksNextId ? BUILDINGS[unlocksNextId] : null;
     const nextStatus = unlocksNextId ? getDungeonUnlockStatus(gameState, unlocksNextId) : null;
 
-    const dStats = def.category === 'dungeon' ? getDungeonEffectiveStats(b) : null;
+    const dStats = def.category === 'dungeon' ? getDungeonEffectiveStats(b, gameState.day) : null;
     const dCosts = def.category === 'dungeon' ? getDungeonUpgradeCosts(b) : null;
     const eff = getBuildingEffectiveStats(gameState, b);
     const mergeCandidate = findMergeCandidate(gameState, b);
@@ -739,6 +760,21 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   ? def.deityName
                   : def.description}
               </div>
+              {b.clanId && (() => {
+                const clan = getClanById(gameState, b.clanId);
+                if (!clan) return null;
+                return (
+                  <div className="mt-1 inline-flex items-center gap-1.5 px-1.5 py-0.5 bg-black/10 border border-[#9c7d48]/45 text-[10px]">
+                    <ClanEmblem emblem={clan.emblem} color={clan.color} size={15} />
+                    <span className="font-semibold text-[#3d2518]">
+                      {def.isClanBuilding ? `Clã: ${clan.name}` : `Domínio: ${clan.name}`}
+                    </span>
+                    {b.conqueredAtDay && !def.isClanBuilding && (
+                      <span className="font-mono-num text-[#634c2e]">Dia {b.conqueredAtDay}</span>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
             <div className="flex items-center gap-0.5 shrink-0">
               {b.defId !== 'portao_real' && gameState.tiles[b.y]?.[b.x]?.unlocked && (
@@ -967,6 +1003,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     const pctRem = Math.round(eff.resourceRemainingRatio * 100);
                     const isLow = eff.resourceRemainingRatio <= 0.5;
                     const isCrit = eff.resourceRemainingRatio <= 0.25;
+                    const perShift =
+                      eff.resourceUnit === 'o'
+                        ? eff.workGoldYield
+                        : eff.resourceUnit === 'm'
+                        ? eff.workMaterialsYield
+                        : eff.workEssenceYield;
+                    const estShifts = perShift > 0 ? Math.ceil(eff.resourceRemaining / perShift) : 0;
+                    const netGoldPerShift = eff.resourceUnit === 'o' ? eff.workGoldYield - eff.workWage : null;
                     return (
                       <div
                         className={`p-2 border text-[10.5px] space-y-1 ${
@@ -991,6 +1035,18 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                             style={{ width: `${pctRem}%` }}
                           />
                         </div>
+                        <div className="flex justify-between items-center text-[10px] text-[#594326] font-mono-num">
+                          <span>Turnos est.: <strong>~{estShifts}</strong></span>
+                          {netGoldPerShift !== null ? (
+                            <span className={netGoldPerShift >= 0 ? 'text-emerald-900 font-bold' : 'text-rose-900 font-bold'}>
+                              Saldo/t: {netGoldPerShift >= 0 ? '+' : ''}{netGoldPerShift}o
+                            </span>
+                          ) : (
+                            <span className="text-[#4a3319] font-semibold">
+                              2× salário ({eff.workWage}o → +{perShift}{eff.resourceUnit})
+                            </span>
+                          )}
+                        </div>
                         <div className="flex justify-between items-center text-[10px] text-[#594326]">
                           <span>Trabalhadores simultâneos</span>
                           <span className={`font-mono-num font-bold ${eff.capacity < eff.fullCapacity ? 'text-amber-900' : ''}`}>
@@ -1000,7 +1056,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         </div>
                         {isCrit ? (
                           <div className="text-[10px] font-semibold text-rose-950 leading-snug">
-                            ⚠ Quase esgotado! Apenas 1 aventureiro por vez antes de virar masmorra.
+                            ⚠ Quase esgotado! Apenas 1 aventureiro por vez antes de virar ruína.
                           </div>
                         ) : isLow ? (
                           <div className="text-[10px] font-semibold text-amber-950 leading-snug">
@@ -1008,7 +1064,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           </div>
                         ) : (
                           <div className="text-[10px] text-[#6b5437] leading-snug">
-                            Ao esgotar, torna-se uma masmorra de dificuldade média.
+                            Ao esgotar, torna-se uma masmorra de ruínas escalada pelo dia do parque.
                           </div>
                         )}
                       </div>
@@ -1161,8 +1217,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </div>
               )}
               {def.isConvertedRuins || b.isConvertedRuins ? (
-                <div className="pt-1.5 border-t border-[#9c7d48]/40 text-[10.5px] text-[#6e3b24] font-semibold leading-snug">
-                  Ruína de instalação esgotada · Não pode ser expandida nem melhorada.
+                <div className="pt-1.5 border-t border-[#9c7d48]/40 space-y-0.5 text-[10.5px] text-[#6e3b24] leading-snug">
+                  <div className="font-semibold">
+                    Ruína escalada pelo Dia {dStats.ruinOriginDay}
+                    {dStats.ruinDayBonus > 0 ? ` (+${dStats.ruinDayBonus} Nv. chefe` : ''}
+                    {dStats.ruinFloorBonus > 0 ? `, +${dStats.ruinFloorBonus} and.` : ''}
+                    {dStats.ruinDayBonus > 0 ? ')' : ''}
+                  </div>
+                  <div className="text-[10px] text-[#7a5035]">
+                    Instalação esgotada · Não pode ser expandida nem melhorada.
+                  </div>
                 </div>
               ) : (
                 <div className="pt-1.5 border-t border-[#9c7d48]/40 space-y-1">

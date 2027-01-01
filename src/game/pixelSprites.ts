@@ -1758,6 +1758,113 @@ export function getBuildingSprite(defId: string, mergeTier = 1): PixelSprite {
       break;
     }
 
+    case 'sede_cla': {
+      const p = new PixelPainter(44, 48);
+      const cx = 22;
+      const cy = 36;
+      // Stone courtyard terrace
+      p.isoDiamond(cx, cy + 2, 17, 8.5, '#7a7267');
+      p.isoDiamond(cx, cy + 1, 15, 7.5, '#b8ae9e');
+      // Main keep stone base
+      p.isoBox(cx, cy - 2, 12, 6, 12, '#d8ceb9', '#c2b69e', '#8c816d');
+      // Timber beams
+      p.rect(cx - 10, cy - 13, 2, 12, '#5e3d22');
+      p.rect(cx + 8, cy - 13, 2, 12, '#4a2f1a');
+      // Steep pitched roof
+      p.poly([[cx, cy - 28], [cx - 14, cy - 13], [cx, cy - 8]], '#705842');
+      p.poly([[cx, cy - 28], [cx + 14, cy - 13], [cx, cy - 8]], '#4e3c2d');
+      p.line(cx, cy - 28, cx, cy - 8, '#8f7255');
+      // Grand arched doorway
+      p.rect(cx - 3, cy - 7, 6, 7, '#2d1c10');
+      p.rect(cx - 2, cy - 8, 4, 2, '#2d1c10');
+      // Golden roof crest & flagpole
+      p.rect(cx - 1, cy - 39, 2, 12, '#e6c260');
+      p.rect(cx - 2, cy - 41, 4, 2, '#ffe58a');
+      // Flanking wall shields (blank stone/gold base tinted by clan overlay)
+      p.rect(cx - 8, cy - 9, 3, 4, '#e2be64');
+      p.rect(cx + 5, cy - 9, 3, 4, '#e2be64');
+      p.outline('#1c1510');
+      sp = p.toSprite(cx, cy);
+      break;
+    }
+
+    case 'estandarte_cla': {
+      const p = new PixelPainter(36, 46);
+      const cx = 18;
+      const cy = 36;
+      // Stepped marble plinth
+      p.isoBox(cx, cy, 10, 5, 4, '#d8d0c0', '#b5aa98', '#7e7567');
+      p.isoBox(cx, cy - 4, 7, 3.5, 4, '#e6decb', '#c2b69f', '#8c816f');
+      // Tall carved obelisk shaft
+      p.poly([[cx, cy - 34], [cx - 4, cy - 8], [cx, cy - 6]], '#dfd5c0');
+      p.poly([[cx, cy - 34], [cx + 4, cy - 8], [cx, cy - 6]], '#a69c88');
+      // Gold rune bands
+      p.rect(cx - 3, cy - 14, 6, 2, '#e6b835');
+      p.rect(cx - 2, cy - 23, 4, 2, '#e6b835');
+      // Glowing finial diamond
+      p.poly([[cx, cy - 41], [cx - 4, cy - 36], [cx, cy - 31], [cx + 4, cy - 36]], '#ffdb6e');
+      p.px(cx, cy - 36, '#fff8d4');
+      p.outline('#1b140d');
+      sp = p.toSprite(cx, cy);
+      break;
+    }
+
+    case 'quartel_cla': {
+      const p = new PixelPainter(44, 48);
+      const cx = 22;
+      const cy = 36;
+      // Cobble war yard
+      p.isoDiamond(cx, cy + 2, 17, 8.5, '#595047');
+      p.isoBox(cx, cy - 1, 13, 6.5, 11, '#9c8e7c', '#7a6f61', '#544c42');
+      // Battlement crenellations
+      for (let bx = -11; bx <= 9; bx += 4) {
+        p.rect(cx + bx, cy - 15, 2, 3, '#b8ab9a');
+      }
+      // Corner iron braziers
+      p.rect(cx - 12, cy - 17, 3, 3, '#3b3732');
+      p.rect(cx - 11, cy - 20, 2, 3, '#ff7b29');
+      p.px(cx - 11, cy - 21, '#ffe066');
+      p.rect(cx + 9, cy - 17, 3, 3, '#3b3732');
+      p.rect(cx + 10, cy - 20, 2, 3, '#ff7b29');
+      p.px(cx + 10, cy - 21, '#ffe066');
+      // Central gabled war hall roof
+      p.poly([[cx, cy - 29], [cx - 9, cy - 14], [cx, cy - 10]], '#8c2d2d');
+      p.poly([[cx, cy - 29], [cx + 9, cy - 14], [cx, cy - 10]], '#5e1c1c');
+      // Crossed broadswords crest
+      p.line(cx - 4, cy - 19, cx + 4, cy - 13, '#d9dfe6');
+      p.line(cx + 4, cy - 19, cx - 4, cy - 13, '#d9dfe6');
+      p.rect(cx - 3, cy - 6, 6, 6, '#261810');
+      p.outline('#1a120e');
+      sp = p.toSprite(cx, cy);
+      break;
+    }
+
+    case 'camara_tesouro_cla': {
+      const p = new PixelPainter(46, 54);
+      const cx = 23;
+      const cy = 41;
+      // Grand gilded marble platform
+      p.isoDiamond(cx, cy + 2, 18, 9, '#8c7852');
+      p.isoBox(cx, cy, 14, 7, 13, '#ede4d2', '#d4c6a8', '#9e8e6e');
+      // Flanking gold domes
+      p.isoBox(cx - 10, cy - 6, 4, 2, 10, '#f2e6cf', '#c9b894', '#8c7d60');
+      p.ellipse(cx - 10, cy - 18, 4, 3, '#eab308');
+      p.isoBox(cx + 10, cy - 6, 4, 2, 10, '#f2e6cf', '#c9b894', '#8c7d60');
+      p.ellipse(cx + 10, cy - 18, 4, 3, '#ca8a04');
+      // Towering golden central citadel dome
+      p.isoBox(cx, cy - 13, 7, 3.5, 11, '#f7eedc', '#dbcaa5', '#a3916e');
+      p.ellipse(cx, cy - 26, 7, 5, '#facc15');
+      p.ellipse(cx + 2, cy - 26, 4, 4, '#ca8a04');
+      p.rect(cx - 1, cy - 39, 2, 11, '#fef08a');
+      p.poly([[cx, cy - 44], [cx - 3, cy - 39], [cx, cy - 36], [cx + 3, cy - 39]], '#fff7bf');
+      // Vault arch doorway
+      p.rect(cx - 3, cy - 7, 6, 7, '#38250e');
+      p.rect(cx - 4, cy - 8, 8, 2, '#eab308');
+      p.outline('#1c140a');
+      sp = p.toSprite(cx, cy);
+      break;
+    }
+
     case 'cacto': {
       const p = new PixelPainter(22, 28);
       const cx = 11;

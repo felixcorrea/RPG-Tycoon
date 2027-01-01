@@ -42,6 +42,8 @@ import {
   DEBT_WARN_HIGH_THRESHOLD,
   DEFAULT_MONSTER_SPAWN_CONFIG,
   demolishAt,
+  createClan,
+  deleteClan,
   evacuateParkImmediately,
   expandSector,
   getBuildingDisplayName,
@@ -73,9 +75,12 @@ import {
   setVisitorTitle,
   setWoodWage,
   stepSimulation,
+  toggleClanOverlay,
   toggleEventQueuePause,
   toggleVisitorFavorite,
+  transferClanTreasuryToPark,
   triggerMonsterEvent,
+  updateClan,
   updateParkRules,
   upgradeDungeon,
   upgradeLightning,
@@ -95,6 +100,8 @@ import {
 } from './game/renderer';
 import { AudioState, MUSIC_TRACKS, sound } from './game/sound';
 import {
+  Clan,
+  ClanEmblemId,
   Difficulty,
   FloorThemeId,
   GameState,
@@ -147,6 +154,7 @@ export default function App() {
   const [tool, setTool] = useState<ToolMode>('inspect');
   const [activeCategory, setActiveCategory] = useState<DockCategory | null>(null);
   const [selectedBuildId, setSelectedBuildId] = useState<string | null>(null);
+  const [pendingClanId, setPendingClanId] = useState<string | null>(null);
   const [selectedMonsterKind, setSelectedMonsterKind] = useState<MonsterKind | null>(null);
   const [selectedFloor, setSelectedFloor] = useState<FloorThemeId>('sand');
   const [selectedPath, setSelectedPath] = useState<PathThemeId>('stone');
@@ -181,6 +189,7 @@ export default function App() {
   // Refs synced for the canvas loop
   const toolRef = useRef<ToolMode>(tool);
   const selectedBuildIdRef = useRef<string | null>(selectedBuildId);
+  const pendingClanIdRef = useRef<string | null>(pendingClanId);
   const selectedMonsterKindRef = useRef<MonsterKind | null>(selectedMonsterKind);
   const selectedFloorRef = useRef<FloorThemeId>(selectedFloor);
   const selectedPathRef = useRef<PathThemeId>(selectedPath);
@@ -224,6 +233,9 @@ export default function App() {
   useEffect(() => {
     selectedBuildIdRef.current = selectedBuildId;
   }, [selectedBuildId]);
+  useEffect(() => {
+    pendingClanIdRef.current = pendingClanId;
+  }, [pendingClanId]);
   useEffect(() => {
     selectedMonsterKindRef.current = selectedMonsterKind;
   }, [selectedMonsterKind]);
@@ -321,6 +333,7 @@ export default function App() {
           renderWorld(ctx, w, h, s, cameraRef.current, {
             tool: toolRef.current,
             selectedBuildId: selectedBuildIdRef.current,
+            pendingClanId: pendingClanIdRef.current,
             selectedMonsterKind: selectedMonsterKindRef.current,
             selectedFloor: selectedFloorRef.current,
             selectedPath: selectedPathRef.current,
@@ -628,9 +641,21 @@ export default function App() {
     }
 
     if (toolRef.current === 'build' && selectedBuildIdRef.current) {
-      const res = placeBuilding(s, selectedBuildIdRef.current, x, y);
+      const res = placeBuilding(
+        s,
+        selectedBuildIdRef.current,
+        x,
+        y,
+        pendingClanIdRef.current
+      );
       if (res.ok) {
-        if (res.merged && res.building) {
+        if (pendingClanIdRef.current) {
+          setPendingClanId(null);
+          setSelectedBuildId(null);
+          setTool('inspect');
+          if (res.building) setSelectedEntity({ type: 'building', id: res.building.id });
+          showToast('Instalação do clã erguida!');
+        } else if (res.merged && res.building) {
           showToast(`Fusão automática! Nv.${res.building.mergeTier || 2}.`);
           setSelectedEntity({ type: 'building', id: res.building.id });
         }
@@ -1218,6 +1243,11 @@ export default function App() {
               onTogglePause={handleTogglePause}
               onSetSpeed={handleSetSpeed}
               onToggleLedger={handleToggleLedger}
+              onToggleClanOverlay={() => {
+                const active = toggleClanOverlay(stateRef.current);
+                showToast(active ? 'Visão dos Clãs ativada no mapa.' : 'Visão dos Clãs ocultada.');
+                syncSnapshot();
+              }}
               onRenamePark={handleRenamePark}
               onOpenSaveModal={() => setSaveModalOpen(true)}
               onOpenRatingModal={() => {
@@ -1636,6 +1666,53 @@ export default function App() {
             onRemoveEventQueueItem={handleRemoveEventQueueItem}
             onAddEventQueueItem={handleAddEventQueueItem}
             onUpdateParkRules={handleUpdateParkRules}
+            onCreateClan={(opts: {
+              name: string;
+              color: string;
+              emblem: ClanEmblemId;
+              enlistFee: number;
+              taxRate: number;
+            }) => {
+              const created = createClan(stateRef.current, opts);
+              showToast(`Clã "${created.name}" fundado! Agora construa sua Sede.`);
+              syncSnapshot();
+              saveGame(stateRef.current);
+            }}
+            onUpdateClan={(
+              clanId: string,
+              patch: Partial<Pick<Clan, 'name' | 'color' | 'emblem' | 'enlistFee' | 'taxRate'>>
+            ) => {
+              updateClan(stateRef.current, clanId, patch);
+              syncSnapshot();
+              saveGame(stateRef.current);
+            }}
+            onDeleteClan={(clanId: string) => {
+              deleteClan(stateRef.current, clanId);
+              showToast('Clã dissolvido.');
+              syncSnapshot();
+              saveGame(stateRef.current);
+            }}
+            onTransferClanTreasury={(clanId: string, amount: number) => {
+              const res = transferClanTreasuryToPark(stateRef.current, clanId, amount);
+              if (res.ok) {
+                showToast(`+${res.transferred}o transferidos ao cofre do parque!`);
+                syncSnapshot();
+                saveGame(stateRef.current);
+              }
+            }}
+            onToggleClanOverlay={() => {
+              const active = toggleClanOverlay(stateRef.current);
+              showToast(active ? 'Visão dos Clãs ativada no mapa.' : 'Visão dos Clãs ocultada.');
+              syncSnapshot();
+            }}
+            onStartBuildClanBuilding={(defId: string, clanId: string) => {
+              setSelectedMonsterKind(null);
+              setSelectedBuildId(defId);
+              setPendingClanId(clanId);
+              setTool('build');
+              setLedgerOpen(false);
+              showToast('Clique em um espaço livre do parque para erguer a instalação do clã.');
+            }}
           />
 
           <BottomDock

@@ -55,12 +55,12 @@ export const TUTORIAL_SCENARIOS: TutorialScenarioDef[] = [
   {
     id: 'recursos_trabalho',
     order: 2,
-    title: 'Mina, Bosque e Catalisador',
+    title: 'Mina, Bosque e Canalizador',
     shortTitle: 'Recursos & Trabalho',
-    summary: 'Construa Mina de Ouro, Bosque e Canalizador e veja heróis trabalharem.',
-    conceptTip: 'Iniciantes e heróis sem ouro trabalham por salário para gerar ouro, madeira e essência.',
+    summary: 'Construa Mina, Bosque e Canalizador, veja o trabalho pago e uma reserva esgotar em ruína.',
+    conceptTip: 'Heróis trabalham por salário e cada jazida tem reserva finita (10.000o Mina, 5.000m Bosque, 2.000e Canalizador). Na metade, caem as vagas simultâneas; ao esgotar, vira masmorra média sem melhorias. Fundir antes preserva a proporção extraída.',
     iconKey: 'pickaxe',
-    stepsCount: 4,
+    stepsCount: 5,
   },
   {
     id: 'caminhos_expansao',
@@ -319,6 +319,15 @@ export function createTutorialGameState(id: TutorialScenarioId): {
     placeStarterBuilding(state, 'lanterna', 17, 46);
     placeStarterBuilding(state, 'lanterna', 19, 46);
 
+    // Pre-placed mine near exhaustion (9.930/10.000o) so the player sees reduced capacity & dungeon collapse live!
+    const demoMine = placeStarterBuilding(state, 'mina_ouro', 15, 42);
+    if (demoMine) {
+      demoMine.customName = 'Mina Quase Esgotada';
+      demoMine.resourceExtracted = 9930;
+      demoMine.resourceHalfWarned = true;
+      demoMine.totalProducedGold = 9930;
+    }
+
     // Low-gold apprentices eager to enter mines, groves, and arcane canalizer!
     const spots = [
       { x: 18, y: 44 },
@@ -557,7 +566,7 @@ export function evaluateTutorialSteps(
   }
 
   if (id === 'recursos_trabalho') {
-    const hasMine = hasNewDef(['mina_ouro', 'mina_gemas']) || state.buildings.some((b) => b.defId === 'mina_ouro');
+    const hasMine = hasNewDef(['mina_ouro', 'mina_gemas']);
     const hasGrove = hasNewDef(['bosque', 'floresta']) || state.buildings.some((b) => b.defId === 'bosque');
     const hasCat = hasNewDef(['canalizador_arcano']) || state.buildings.some((b) => b.defId === 'canalizador_arcano');
 
@@ -568,24 +577,31 @@ export function evaluateTutorialSteps(
     const someoneWorking =
       currentWorkVisits > flags.baselineWorkVisits ||
       workBuildings.some((b) => b.occupantIds.length > 0);
+    const sawRuinCollapse = state.buildings.some(
+      (b) =>
+        b.isConvertedRuins ||
+        b.defId === 'ruina_mina_ouro' ||
+        b.defId === 'bosque_caido' ||
+        b.defId === 'canalizador_corrompido'
+    );
 
     return [
       {
         id: 'build_mine',
-        label: 'Construa uma Mina de Ouro',
-        hint: 'Abra a aba Recursos e posicione uma Mina de Ouro encostada no caminho.',
+        label: 'Construa uma nova Mina de Ouro',
+        hint: 'Abra a aba Recursos e posicione uma Mina de Ouro (10.000o de reserva) encostada no caminho.',
         done: hasMine,
       },
       {
         id: 'build_grove',
         label: 'Construa um Bosque de Corte',
-        hint: 'Na aba Recursos, construa um Bosque para gerar madeira via salário.',
+        hint: 'Na aba Recursos, construa um Bosque (5.000m de reserva; gera sempre 2× o salário em madeira).',
         done: hasGrove,
       },
       {
         id: 'build_cat',
         label: 'Construa um Canalizador Arcano',
-        hint: 'Na aba Recursos, construa o Canalizador (gera essência arcana).',
+        hint: 'Na aba Recursos, construa o Canalizador (2.000e de reserva; gera sempre 2× o salário em essência).',
         done: hasCat,
       },
       {
@@ -593,6 +609,12 @@ export function evaluateTutorialSteps(
         label: 'Veja um aventureiro entrar e trabalhar',
         hint: 'Deixe o tempo rodar — os aprendizes sem ouro irão trabalhar por salário!',
         done: someoneWorking,
+      },
+      {
+        id: 'see_depletion',
+        label: 'Veja a reserva esgotar e virar masmorra',
+        hint: 'Clique na Mina Quase Esgotada (1 vaga restante) e observe-a virar Ruínas da Mina ao chegar a 0!',
+        done: sawRuinCollapse,
       },
     ];
   }

@@ -10,6 +10,7 @@ import {
   Play,
   Plus,
   ScrollText,
+  Shield,
   Skull,
   Star,
   Swords,
@@ -35,11 +36,12 @@ import {
   getDungeonUnlockStatus,
   getEventMonsterQueue,
 } from '../game/engine';
-import { GameState, MonsterKind, ParkRules, SelectedEntity } from '../game/types';
+import { Clan, ClanEmblemId, GameState, MonsterKind, ParkRules, SelectedEntity } from '../game/types';
+import { ClansTabPanel } from './ClansTabPanel';
 import { GoldAmount } from './GoldAmount';
 import { BuildingSpriteThumb, HeroSpriteThumb, MonsterSpriteThumb } from './SpriteThumb';
 
-export type LedgerTab = 'manage' | 'favorites' | 'progress' | 'parties' | 'fallen' | 'badges' | 'logs';
+export type LedgerTab = 'manage' | 'clans' | 'favorites' | 'progress' | 'parties' | 'fallen' | 'badges' | 'logs';
 
 interface LedgerDrawerProps {
   open: boolean;
@@ -58,6 +60,21 @@ interface LedgerDrawerProps {
   onRemoveEventQueueItem: (index: number) => void;
   onAddEventQueueItem: (kind: MonsterKind) => void;
   onUpdateParkRules: (patch: Partial<ParkRules>) => void;
+  onCreateClan: (opts: {
+    name: string;
+    color: string;
+    emblem: ClanEmblemId;
+    enlistFee: number;
+    taxRate: number;
+  }) => void;
+  onUpdateClan: (
+    clanId: string,
+    patch: Partial<Pick<Clan, 'name' | 'color' | 'emblem' | 'enlistFee' | 'taxRate'>>
+  ) => void;
+  onDeleteClan: (clanId: string) => void;
+  onTransferClanTreasury: (clanId: string, amount: number) => void;
+  onToggleClanOverlay: () => void;
+  onStartBuildClanBuilding: (defId: string, clanId: string) => void;
 }
 
 export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
@@ -77,6 +94,12 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
   onRemoveEventQueueItem,
   onAddEventQueueItem,
   onUpdateParkRules,
+  onCreateClan,
+  onUpdateClan,
+  onDeleteClan,
+  onTransferClanTreasury,
+  onToggleClanOverlay,
+  onStartBuildClanBuilding,
 }) => {
   const [addKind, setAddKind] = useState<MonsterKind>(() => EVENT_MONSTER_POOL[0]?.kind ?? 'goblin');
   const [manageSort, setManageSort] = useState<'loss' | 'upkeepDay' | 'expense' | 'revenue'>('upkeepDay');
@@ -100,6 +123,7 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
           {(
             [
               { id: 'manage', label: 'Gerenciar', icon: BarChart3 },
+              { id: 'clans', label: `Clãs (${(gameState.clans || []).length})`, icon: Shield },
               { id: 'favorites', label: `Fav. (${favorites.length})`, icon: Star },
               { id: 'progress', label: 'Masmorras', icon: Swords },
               { id: 'parties', label: 'Bandos', icon: Users },
@@ -173,6 +197,19 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
                 workWage: eff.workWage,
                 fairWage: eff.fairWage,
                 isLowWage: eff.isLowWage,
+                resourceLimit: eff.resourceLimit,
+                resourceRemaining: eff.resourceRemaining,
+                resourceRemainingRatio: eff.resourceRemainingRatio,
+                resourceUnit: eff.resourceUnit,
+                capacity: eff.capacity,
+                fullCapacity: eff.fullCapacity,
+                isConvertedRuins: !!(def.isConvertedRuins || b.isConvertedRuins),
+                perShiftYield:
+                  eff.resourceUnit === 'o'
+                    ? eff.workGoldYield
+                    : eff.resourceUnit === 'm'
+                    ? eff.workMaterialsYield
+                    : eff.workEssenceYield,
               };
             });
 
@@ -185,6 +222,8 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
 
           const totalRev = rows.reduce((s, r) => s + r.rev, 0);
           const totalExp = rows.reduce((s, r) => s + r.exp, 0);
+          const totalNet = totalRev - totalExp;
+          const resourceRows = rows.filter((r) => r.resourceLimit > 0);
           const dailyUpkeep = getDailyUpkeep(gameState);
           const totalDebt = gameState.visitors.reduce((s, v) => s + (v.debtGold || 0), 0);
           const topEarner = [...rows].sort((a, b) => b.rev - a.rev)[0];
@@ -269,7 +308,70 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
                     <GoldAmount value={totalDebt} iconClassName="w-3 h-3 text-sky-300" />
                   </div>
                 </div>
+                <div className={`col-span-2 px-2.5 py-1.5 border flex items-center justify-between text-[11px] font-mono-num ${totalNet >= 0 ? 'bg-emerald-950/35 border-emerald-500/40' : 'bg-rose-950/40 border-rose-500/50'}`}>
+                  <span className="text-[#f0dfb8] font-semibold">Saldo Líquido Acumulado</span>
+                  <span className={`font-bold ${totalNet >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                    {totalNet >= 0 ? '+' : '-'}{Math.abs(totalNet).toLocaleString('pt-BR')}o
+                  </span>
+                </div>
               </div>
+
+              {/* Finite Resource Reserves Overview */}
+              {resourceRows.length > 0 && (
+                <div className="p-2 bg-black/30 border border-amber-500/30 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-[#f5e6c4] text-[11px]">
+                      Reservas & Economia Base
+                    </span>
+                    <span className="text-[9.5px] font-mono-num text-[#cbb996]">
+                      {resourceRows.length} jazida(s)
+                    </span>
+                  </div>
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+                    {resourceRows.map((rr) => {
+                      const pct = Math.round(rr.resourceRemainingRatio * 100);
+                      const isLow = rr.resourceRemainingRatio <= 0.5;
+                      const isCrit = rr.resourceRemainingRatio <= 0.25;
+                      const estShifts = rr.perShiftYield > 0 ? Math.ceil(rr.resourceRemaining / rr.perShiftYield) : 0;
+                      return (
+                        <button
+                          key={rr.b.id}
+                          onClick={() => {
+                            onSelectEntity({ type: 'building', id: rr.b.id });
+                            onFocusPos(rr.b.x, rr.b.y);
+                          }}
+                          className={`w-full text-left p-1.5 border space-y-1 cursor-pointer transition-colors ${
+                            isCrit
+                              ? 'bg-rose-950/40 border-rose-500/55 hover:bg-rose-950/55'
+                              : isLow
+                              ? 'bg-amber-950/35 border-amber-500/50 hover:bg-amber-950/50'
+                              : 'bg-white/5 border-white/10 hover:bg-white/10'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                            <span className="text-[#f5e6c4] font-semibold truncate">
+                              {isLow ? '⚠ ' : ''}{getBuildingDisplayName(rr.b)}
+                            </span>
+                            <span className={`font-mono-num font-bold shrink-0 ${isCrit ? 'text-rose-300' : isLow ? 'text-amber-300' : 'text-emerald-300'}`}>
+                              {rr.resourceRemaining}/{rr.resourceLimit}{rr.resourceUnit} ({pct}%)
+                            </span>
+                          </div>
+                          <div className="h-1.5 bg-black/45 overflow-hidden">
+                            <div
+                              className={isCrit ? 'h-full bg-rose-500' : isLow ? 'h-full bg-amber-400' : 'h-full bg-emerald-500'}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <div className="flex items-center justify-between text-[9.5px] font-mono-num text-[#cbb996]">
+                            <span>Vagas: {rr.b.occupantIds.length}/{rr.capacity}{rr.capacity < rr.fullCapacity ? ` (↓ de ${rr.fullCapacity})` : ''}</span>
+                            <span>~{estShifts} turnos · Sal: {rr.workWage}o</span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Auditable Cashflow Ledger (Livro-Caixa) */}
               {(() => {
@@ -458,7 +560,7 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
                   </div>
                 </div>
                 <div className="max-h-48 overflow-y-auto space-y-1 pr-0.5">
-                  {sortedRows.map(({ b, rev, upkeep, wages, net, upkeepDay, mergeTier, isWork, workWage, isLowWage }) => (
+                  {sortedRows.map(({ b, rev, upkeep, wages, net, upkeepDay, mergeTier, isWork, workWage, isLowWage, resourceLimit, resourceRemainingRatio, isConvertedRuins }) => (
                     <button
                       key={b.id}
                       onClick={() => {
@@ -473,6 +575,16 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
                           {mergeTier >= 2 && (
                             <span className="text-[9px] px-1 bg-amber-800/70 text-amber-200 font-mono-num shrink-0">
                               Nv.{mergeTier}
+                            </span>
+                          )}
+                          {isConvertedRuins && (
+                            <span className="text-[9px] px-1 bg-purple-900/75 text-purple-200 shrink-0">
+                              Ruína
+                            </span>
+                          )}
+                          {resourceLimit > 0 && resourceRemainingRatio <= 0.5 && (
+                            <span className={`text-[9px] px-1 font-mono-num shrink-0 ${resourceRemainingRatio <= 0.25 ? 'bg-rose-900/85 text-rose-200' : 'bg-amber-800/85 text-amber-200'}`}>
+                              ⚠{Math.round(resourceRemainingRatio * 100)}%
                             </span>
                           )}
                           {isLowWage && (
@@ -799,10 +911,10 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
                     </div>
                   </div>
 
-                  {/* Pool possível por prestígio */}
+                  {/* Pool possível por prestígio e nível médio */}
                   <div className="pt-1.5 border-t border-rose-500/20 space-y-1">
                     <div className="text-[9.5px] uppercase tracking-wider text-[#d9b8ae]/85">
-                      Monstros possíveis (Prestígio: {Math.round(gameState.parkPrestige)})
+                      Monstros possíveis (Rep.: {Math.round(gameState.parkPrestige)} · Nv. méd.: {eventInfo.avgHeroLevel.toFixed(1)} · Onda {eventInfo.waveCount})
                     </div>
                     <div className="flex flex-wrap gap-1">
                       {eventInfo.pool.map((p) => (
@@ -932,6 +1044,19 @@ export const LedgerDrawer: React.FC<LedgerDrawerProps> = ({
         )}
 
         {/* === BANDOS === */}
+        {tab === 'clans' && (
+          <ClansTabPanel
+            gameState={gameState}
+            onCreateClan={onCreateClan}
+            onUpdateClan={onUpdateClan}
+            onDeleteClan={onDeleteClan}
+            onTransferTreasury={onTransferClanTreasury}
+            onToggleClanOverlay={onToggleClanOverlay}
+            onStartBuildClanBuilding={onStartBuildClanBuilding}
+            onSelectEntity={onSelectEntity}
+            onFocusPos={onFocusPos}
+          />
+        )}
         {tab === 'parties' && (
           <div className="space-y-2.5">
             {activeParties.length === 0 ? (
