@@ -112,7 +112,11 @@ export type MonsterKind =
   | 'dragao'
   | 'colosso_areia'
   | 'leviata'
-  | 'behemoth';
+  | 'behemoth'
+  | 'lobo_tundra'
+  | 'yeti_ancestral'
+  | 'golem_geada'
+  | 'dragao_glacial';
 
 export type AdventurerTier = 'Aprendiz' | 'Aventureiro' | 'Lenda Viva';
 
@@ -173,6 +177,36 @@ export interface Clan {
   duelsLost: number;
   dungeonsConquered: number;
   createdAtDay: number;
+}
+
+export interface GiantTurtleSlot {
+  slotIndex: number;
+  buildingDefId: string;
+  customName?: string;
+  fee: number;
+  totalRevenue: number;
+  totalVisits: number;
+  builtAtDay: number;
+}
+
+export type GiantTurtleZone = 'north' | 'east' | 'south' | 'west';
+
+export type GiantTurtleVariant = 'jade' | 'obsidian' | 'coral' | 'glacial';
+
+export interface GiantTurtle {
+  id: string;
+  name: string;
+  zone: GiantTurtleZone;
+  variant?: GiantTurtleVariant;
+  scale?: number; // e.g. 0.84..1.16 so turtles vary in size
+  orbitProgress: number; // 0..1 around the outer ocean ring
+  x: number;
+  y: number;
+  facing: number; // -1 left, 1 right
+  status: 'sleeping' | 'awakened' | 'sinking' | 'gone';
+  sinkingProgress: number; // 0..1
+  glyphSeed: number;
+  slots: GiantTurtleSlot[];
 }
 
 export type WeatherId = 'sol' | 'chuva' | 'neblina' | 'tempestade' | 'neve';
@@ -579,6 +613,10 @@ export interface Visitor {
   inBoat?: boolean;
   boatTimer?: number;
   boatReturning?: boolean;
+  targetTurtleId?: string | null;
+  onTurtleId?: string | null;
+  turtleSlotIndex?: number | null;
+  turtleVisitTimer?: number;
   huntingMonsterId?: string | null;
   huntingAnimalId?: string | null;
   duelOpponentId?: string | null;
@@ -720,6 +758,8 @@ export interface GameState {
   eventWaveCount?: number;
   clans?: Clan[];
   showClanOverlay?: boolean;
+  seaUnlocked?: boolean;
+  turtles?: GiantTurtle[];
   parkRules: ParkRules;
   huntStats: HuntStats;
   dailyUpkeepPaidDay: number;

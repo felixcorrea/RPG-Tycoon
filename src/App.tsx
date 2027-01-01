@@ -21,6 +21,7 @@ import { ParkRatingModal } from './components/ParkRatingModal';
 import { SaveSlotsModal } from './components/SaveSlotsModal';
 import { TitleScreen } from './components/TitleScreen';
 import { TopBar } from './components/TopBar';
+import { TurtleDialogModal } from './components/TurtleDialogModal';
 import { TutorialOverlay } from './components/TutorialOverlay';
 import { BUILDINGS, formatGold, GRID_SIZE } from './game/catalog';
 import {
@@ -34,7 +35,9 @@ import {
 } from './game/tutorials';
 import {
   addEventQueueItem,
+  awakenGiantTurtle,
   BANKRUPTCY_DEBT_THRESHOLD,
+  buildOnTurtleShell,
   castLightningOnMonster,
   closeAndEmptyPark,
   createInitialGameState,
@@ -80,6 +83,7 @@ import {
   toggleVisitorFavorite,
   transferClanTreasuryToPark,
   triggerMonsterEvent,
+  unlockOuterSea,
   updateClan,
   updateParkRules,
   upgradeDungeon,
@@ -162,6 +166,7 @@ export default function App() {
     DEFAULT_MONSTER_SPAWN_CONFIG
   );
   const [selectedEntity, setSelectedEntity] = useState<SelectedEntity>(null);
+  const [selectedTurtleId, setSelectedTurtleId] = useState<string | null>(null);
   const [heldEntity, setHeldEntity] = useState<HeldEntity>(null);
 
   const [ledgerOpen, setLedgerOpen] = useState(false);
@@ -199,6 +204,7 @@ export default function App() {
   const hoverVisitorIdRef = useRef<string | null>(null);
   const hoverMonsterIdRef = useRef<string | null>(null);
   const hoverBuildingIdRef = useRef<string | null>(null);
+  const hoverTurtleIdRef = useRef<string | null>(null);
   const heldEntityRef = useRef<HeldEntity>(heldEntity);
 
   const dragRef = useRef<{
@@ -343,6 +349,7 @@ export default function App() {
             hoverVisitorId: hoverVisitorIdRef.current,
             hoverMonsterId: hoverMonsterIdRef.current,
             hoverBuildingId: hoverBuildingIdRef.current,
+            hoverTurtleId: hoverTurtleIdRef.current,
             heldEntity: heldEntityRef.current,
           });
         }
@@ -522,7 +529,7 @@ export default function App() {
       const midY = (pts[0].y + pts[1].y) / 2;
       if (pinchRef.current) {
         const scale = dist / pinchRef.current.dist;
-        cameraRef.current.zoom = Math.max(0.28, Math.min(2.1, cameraRef.current.zoom * scale));
+        cameraRef.current.zoom = Math.max(0.17, Math.min(2.1, cameraRef.current.zoom * scale));
         cameraRef.current.x -= (midX - pinchRef.current.midX) / cameraRef.current.zoom;
         cameraRef.current.y -= (midY - pinchRef.current.midY) / cameraRef.current.zoom;
       }
@@ -537,6 +544,7 @@ export default function App() {
     hoverVisitorIdRef.current = pick.visitor?.id || null;
     hoverMonsterIdRef.current = pick.monster?.id || null;
     hoverBuildingIdRef.current = pick.building?.id || null;
+    hoverTurtleIdRef.current = pick.turtle?.id || null;
 
     const drag = dragRef.current;
     if (!drag.active) return;
@@ -753,10 +761,19 @@ export default function App() {
     }
 
     // Always let players click and manage ANY element (mutually exclusive with ledger/category dock)
+    if (pick.turtle) {
+      setActiveCategory(null);
+      setLedgerOpen(false);
+      setSelectedEntity(null);
+      setSelectedTurtleId(pick.turtle.id);
+      return;
+    }
+
     if (pick.visitor) {
       if (s.isTutorial) tutorialFlagsRef.current.inspectedVisitor = true;
       setActiveCategory(null);
       setLedgerOpen(false);
+      setSelectedTurtleId(null);
       setSelectedEntity({ type: 'visitor', id: pick.visitor.id });
       if (s.isTutorial) syncSnapshot();
       return;
@@ -798,7 +815,7 @@ export default function App() {
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     const delta = e.deltaY > 0 ? 0.9 : 1.11;
-    cameraRef.current.zoom = Math.max(0.28, Math.min(2.1, cameraRef.current.zoom * delta));
+    cameraRef.current.zoom = Math.max(0.17, Math.min(2.1, cameraRef.current.zoom * delta));
   };
 
   // Actions
@@ -1212,6 +1229,7 @@ export default function App() {
         onPointerLeave={(e) => {
           hoverTileRef.current = null;
           hoverBuildingIdRef.current = null;
+          hoverTurtleIdRef.current = null;
           handlePointerCancel(e);
         }}
         onWheel={handleWheel}
@@ -1556,7 +1574,7 @@ export default function App() {
             </button>
             <button
               onClick={() => {
-                cameraRef.current.zoom = Math.max(0.28, cameraRef.current.zoom * 0.82);
+                cameraRef.current.zoom = Math.max(0.17, cameraRef.current.zoom * 0.82);
               }}
               title="Afastar"
               aria-label="Afastar câmera"
@@ -2012,6 +2030,41 @@ export default function App() {
             gameState={stateRef.current}
             onClose={() => setRatingModalOpen(false)}
           />
+
+          {selectedTurtleId && (() => {
+            const turtle = (stateRef.current.turtles || []).find(
+              (tt) => tt.id === selectedTurtleId && tt.status !== 'gone' && tt.status !== 'sinking'
+            );
+            if (!turtle) return null;
+            return (
+              <TurtleDialogModal
+                turtle={turtle}
+                gameState={stateRef.current}
+                onClose={() => setSelectedTurtleId(null)}
+                onUnlockSea={() => {
+                  const res = unlockOuterSea(stateRef.current);
+                  if (!res.ok) {
+                    if (res.reason && res.reason !== '???') showToast(res.reason);
+                  } else showToast('O Mar Exterior foi desbloqueado!');
+                  syncSnapshot();
+                }}
+                onAwaken={(tid) => {
+                  const res = awakenGiantTurtle(stateRef.current, tid);
+                  if (!res.ok) {
+                    if (res.reason && res.reason !== '???') showToast(res.reason);
+                  } else showToast('O colosso despertou! Os demais afundam lentamente.');
+                  syncSnapshot();
+                }}
+                onBuildSlot={(tid, slotIdx, defId) => {
+                  const res = buildOnTurtleShell(stateRef.current, tid, slotIdx, defId);
+                  if (!res.ok) {
+                    if (res.reason && res.reason !== '???') showToast(res.reason);
+                  } else showToast(`${BUILDINGS[defId]?.shortName || 'Instalação'} erguida no casco!`);
+                  syncSnapshot();
+                }}
+              />
+            );
+          })()}
 
           {toast && (
             <div className="pointer-events-none fixed top-[96px] lg:top-24 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-24px)] text-center wood-panel px-4 py-2 text-xs font-medium text-[#f8e6be]">

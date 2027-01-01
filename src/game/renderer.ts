@@ -1,4 +1,14 @@
-import { BUILDINGS, FLOOR_THEME_MAP, GRID_SIZE, MONSTER_DEFS, PATH_THEME_MAP, TILE_H, TILE_W } from './catalog';
+import {
+  BUILDINGS,
+  FLOOR_THEME_MAP,
+  GRID_SIZE,
+  MONSTER_DEFS,
+  PATH_THEME_MAP,
+  SEA_RING_WIDTH,
+  TILE_H,
+  TILE_W,
+  TURTLE_SHELL_GRID_SIZE,
+} from './catalog';
 import { drawClanEmblemOnCanvas } from './clanEmblems';
 import {
   canMoveBuildingTo,
@@ -26,6 +36,8 @@ import {
   BuildingInstance,
   FloorThemeId,
   GameState,
+  GiantTurtle,
+  GiantTurtleVariant,
   HeldEntity,
   MonsterKind,
   MonsterSpawnConfig,
@@ -58,6 +70,7 @@ export interface RenderContextOptions {
   hoverVisitorId: string | null;
   hoverMonsterId: string | null;
   hoverBuildingId: string | null;
+  hoverTurtleId?: string | null;
   heldEntity: HeldEntity;
 }
 
@@ -952,6 +965,737 @@ function drawMonster(
   }
 }
 
+const SHELL_TILE_W = 58;
+const SHELL_TILE_H = 29;
+const SHELL_TERRACE_OFFSET_Y = -28;
+
+function getTurtleShellCellOffset(slotIndex: number): { dx: number; dy: number; col: number; row: number } {
+  const n = TURTLE_SHELL_GRID_SIZE;
+  const col = slotIndex % n;
+  const row = Math.floor(slotIndex / n);
+  const cx = col - (n - 1) / 2;
+  const cy = row - (n - 1) / 2;
+  return {
+    col,
+    row,
+    dx: (cx - cy) * (SHELL_TILE_W / 2),
+    dy: (cx + cy) * (SHELL_TILE_H / 2) + SHELL_TERRACE_OFFSET_Y,
+  };
+}
+
+function drawTurtleHorn(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  tipX: number,
+  tipY: number,
+  baseW: number,
+  fill: string,
+  highlight: string
+) {
+  ctx.fillStyle = fill;
+  ctx.strokeStyle = '#0d191a';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(x - baseW * 0.5, y);
+  ctx.quadraticCurveTo((x + tipX) * 0.5, (y + tipY) * 0.5 - 4, tipX, tipY);
+  ctx.quadraticCurveTo((x + tipX) * 0.5 + baseW * 0.2, (y + tipY) * 0.5 + 4, x + baseW * 0.5, y + 3);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.strokeStyle = highlight;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(x - baseW * 0.15, y);
+  ctx.lineTo(tipX * 0.72 + x * 0.28, tipY * 0.72 + y * 0.28);
+  ctx.stroke();
+}
+
+interface TurtlePalette {
+  body: string;
+  bodyDark: string;
+  flipper: string;
+  flipperLight: string;
+  head: string;
+  headRidge: string;
+  beak: string;
+  horn: string;
+  hornHi: string;
+  claw: string;
+  clawHi: string;
+  shellBase: string;
+  shellRim: string;
+  shellRimAwake: string;
+  shellTop: string;
+  shellTopAwake: string;
+  scute: string;
+  scuteDark: string;
+  scuteAwake: string;
+  vein: string;
+  eyeSleep: string;
+  eyeSleepGlow: string;
+  moss: string;
+  mossHi: string;
+  kelp: string;
+  spike: string;
+  spikeHi: string;
+  auraInner: string;
+  auraMid: string;
+  terraceA: string;
+  terraceB: string;
+}
+
+const TURTLE_PALETTES: Record<GiantTurtleVariant, TurtlePalette> = {
+  glacial: {
+    body: '#1e3a5f',
+    bodyDark: '#122640',
+    flipper: '#254a73',
+    flipperLight: '#3b6ea5',
+    head: '#2a5580',
+    headRidge: '#5c8fc2',
+    beak: '#a8b8c8',
+    horn: '#7dd3fc',
+    hornHi: '#e0f2fe',
+    claw: '#cbd5e1',
+    clawHi: '#f8fafc',
+    shellBase: '#0f2036',
+    shellRim: '#214a70',
+    shellRimAwake: '#2d689c',
+    shellTop: '#1c3e63',
+    shellTopAwake: '#255a8a',
+    scute: '#2c5b8c',
+    scuteDark: '#1f446b',
+    scuteAwake: '#3b7cb8',
+    vein: 'rgba(186, 230, 253, 0.55)',
+    eyeSleep: '#bae6fd',
+    eyeSleepGlow: '#38bdf8',
+    moss: '#93c5fd',
+    mossHi: '#e0f2fe',
+    kelp: '#60a5fa',
+    spike: '#0284c7',
+    spikeHi: '#bae6fd',
+    auraInner: 'rgba(125, 211, 252, 0.34)',
+    auraMid: 'rgba(56, 189, 248, 0.18)',
+    terraceA: '#7a8ea3',
+    terraceB: '#6a7f96',
+  },
+  obsidian: {
+    body: '#2c2326',
+    bodyDark: '#1b1417',
+    flipper: '#382c30',
+    flipperLight: '#524045',
+    head: '#3b2d30',
+    headRidge: '#5c464a',
+    beak: '#6b5e57',
+    horn: '#1f181a',
+    hornHi: '#8a554c',
+    claw: '#a3897a',
+    clawHi: '#d6c3b6',
+    shellBase: '#120d0e',
+    shellRim: '#382628',
+    shellRimAwake: '#54312d',
+    shellTop: '#261d1f',
+    shellTopAwake: '#3b2421',
+    scute: '#3a2b2d',
+    scuteDark: '#2b2022',
+    scuteAwake: '#59332d',
+    vein: 'rgba(251, 146, 60, 0.65)',
+    eyeSleep: '#fdba74',
+    eyeSleepGlow: '#f97316',
+    moss: '#9a3412',
+    mossHi: '#fb923c',
+    kelp: '#44403c',
+    spike: '#1c1917',
+    spikeHi: '#b45309',
+    auraInner: 'rgba(251, 146, 60, 0.32)',
+    auraMid: 'rgba(220, 38, 38, 0.16)',
+    terraceA: '#6b6260',
+    terraceB: '#5c5452',
+  },
+  jade: {
+    body: '#1e3e37',
+    bodyDark: '#19322f',
+    flipper: '#244b43',
+    flipperLight: '#336658',
+    head: '#254d44',
+    headRidge: '#366859',
+    beak: '#6c6957',
+    horn: '#474f4c',
+    hornHi: '#98a69e',
+    claw: '#9c9376',
+    clawHi: '#e0d5b5',
+    shellBase: '#0e1f1e',
+    shellRim: '#1f423b',
+    shellRimAwake: '#27594b',
+    shellTop: '#1a3833',
+    shellTopAwake: '#204e42',
+    scute: '#265249',
+    scuteDark: '#1f403a',
+    scuteAwake: '#31735f',
+    vein: 'rgba(103, 232, 249, 0.38)',
+    eyeSleep: '#67e8f9',
+    eyeSleepGlow: '#22d3ee',
+    moss: '#3b7d4e',
+    mossHi: '#5fa862',
+    kelp: '#2f6e52',
+    spike: '#263835',
+    spikeHi: '#527067',
+    auraInner: 'rgba(56, 189, 248, 0.30)',
+    auraMid: 'rgba(16, 185, 129, 0.16)',
+    terraceA: '#7c826e',
+    terraceB: '#6f7562',
+  },
+  coral: {
+    body: '#4a2a42',
+    bodyDark: '#301b2b',
+    flipper: '#5e3552',
+    flipperLight: '#854e73',
+    head: '#633756',
+    headRidge: '#a86588',
+    beak: '#e2c7b8',
+    horn: '#e11d48',
+    hornHi: '#fda4af',
+    claw: '#f3e8e2',
+    clawHi: '#ffffff',
+    shellBase: '#241321',
+    shellRim: '#6e324a',
+    shellRimAwake: '#8c3c56',
+    shellTop: '#4c263e',
+    shellTopAwake: '#662f4d',
+    scute: '#733856',
+    scuteDark: '#52283e',
+    scuteAwake: '#9c456c',
+    vein: 'rgba(253, 164, 175, 0.5)',
+    eyeSleep: '#fde047',
+    eyeSleepGlow: '#f59e0b',
+    moss: '#fb7185',
+    mossHi: '#fecdd3',
+    kelp: '#0d9488',
+    spike: '#be123c',
+    spikeHi: '#fda4af',
+    auraInner: 'rgba(251, 113, 133, 0.32)',
+    auraMid: 'rgba(45, 212, 191, 0.16)',
+    terraceA: '#8c767c',
+    terraceB: '#7a656c',
+  },
+};
+
+function drawColossalTurtle(
+  ctx: CanvasRenderingContext2D,
+  turtle: GiantTurtle,
+  t: number,
+  seaUnlocked: boolean,
+  hasTower: boolean,
+  isHovered: boolean,
+  rot: MapRotation
+) {
+  if (turtle.status === 'gone') return;
+  const variant: GiantTurtleVariant = turtle.variant || 'jade';
+  const pal = TURTLE_PALETTES[variant] || TURTLE_PALETTES.jade;
+  const tScale = turtle.scale ?? 1.0;
+
+  const { sx, sy } = gridToIso(turtle.x, turtle.y, rot);
+  const sink = turtle.status === 'sinking' ? turtle.sinkingProgress : 0;
+  const bob = Math.sin(t * 0.65 + turtle.glyphSeed) * 6.5;
+  const swim = Math.sin(t * 0.9 + turtle.glyphSeed * 0.7);
+  const breathe = Math.sin(t * 0.45 + turtle.glyphSeed) * 2.5;
+  const cx = Math.round(sx);
+  const cy = Math.round(sy + bob + sink * 55);
+  const dir = turtle.facing >= 0 ? 1 : -1;
+  const awake = turtle.status === 'awakened';
+
+  ctx.save();
+  if (sink > 0) {
+    ctx.globalAlpha = Math.max(0, 1 - sink);
+  }
+
+  // Deep swirling leviathan wake ripples (scaled to each turtle's size)
+  for (let w = 0; w < 2; w++) {
+    const pulse = (t * 0.28 + turtle.glyphSeed * 0.13 + w * 0.5) % 1;
+    ctx.save();
+    ctx.strokeStyle = awake
+      ? `rgba(103, 232, 249, ${0.42 * (1 - pulse)})`
+      : `rgba(186, 230, 253, ${0.28 * (1 - pulse)})`;
+    ctx.lineWidth = sink > 0 ? 5 : 3.2;
+    ctx.beginPath();
+    ctx.ellipse(
+      cx,
+      cy + 26 * tScale - sink * 30,
+      (250 + pulse * 85 + sink * 45) * tScale,
+      (118 + pulse * 38 + sink * 22) * tScale,
+      0,
+      0,
+      Math.PI * 2
+    );
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if (isHovered && turtle.status !== 'sinking') {
+    ctx.save();
+    if (hasTower) {
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.78)';
+      ctx.lineWidth = 4;
+      ctx.setLineDash([16, 10]);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + 16 * tScale, 275 * tScale, 132 * tScale, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else {
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.25)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + 20 * tScale, 268 * tScale, 128 * tScale, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Ancient sea-magic glow beneath the awakened leviathan
+  if (awake) {
+    const aura = ctx.createRadialGradient(cx, cy + 6, 40 * tScale, cx, cy + 6, 305 * tScale);
+    aura.addColorStop(0, pal.auraInner);
+    aura.addColorStop(0.55, pal.auraMid);
+    aura.addColorStop(1, 'rgba(16, 185, 129, 0)');
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 18 * tScale, 310 * tScale, 152 * tScale, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(dir * tScale, tScale);
+
+  // Colossal dark abyssal shadow below the creature
+  ctx.fillStyle = 'rgba(4, 15, 24, 0.56)';
+  ctx.beginPath();
+  ctx.ellipse(0, 34, 255, 114, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // === Spiked Ancestral Tail ===
+  ctx.save();
+  ctx.fillStyle = pal.body;
+  ctx.strokeStyle = '#091516';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(-205, 14);
+  ctx.quadraticCurveTo(-260, 26 + swim * 8, -318, 12 + swim * 14);
+  ctx.quadraticCurveTo(-270, 52 + swim * 6, -205, 42);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  drawTurtleHorn(ctx, -236, 22 + swim * 3, -244, 0 + swim * 5, 16, pal.spike, pal.spikeHi);
+  drawTurtleHorn(ctx, -268, 22 + swim * 7, -280, -2 + swim * 10, 14, pal.spike, pal.spikeHi);
+  drawTurtleHorn(ctx, -296, 18 + swim * 11, -314, -1 + swim * 14, 12, pal.spike, pal.spikeHi);
+  ctx.restore();
+
+  // === Back Armored Paddle Flippers ===
+  ctx.save();
+  ctx.translate(-156, 66);
+  ctx.rotate(-0.42 + swim * 0.14);
+  ctx.fillStyle = pal.body;
+  ctx.strokeStyle = '#091516';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.ellipse(-18, 12, 68, 30, 0.12, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  drawTurtleHorn(ctx, -68, 22, -96, 36, 12, pal.claw, pal.clawHi);
+  drawTurtleHorn(ctx, -78, 8, -104, 14, 12, pal.claw, pal.clawHi);
+  ctx.fillStyle = pal.flipperLight;
+  ctx.fillRect(-38, -2, 34, 9);
+  ctx.restore();
+
+  ctx.save();
+  ctx.translate(-148, -56);
+  ctx.rotate(0.45 - swim * 0.12);
+  ctx.fillStyle = pal.bodyDark;
+  ctx.strokeStyle = '#091516';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.ellipse(-14, -8, 60, 26, -0.1, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  drawTurtleHorn(ctx, -62, -16, -88, -28, 11, pal.claw, pal.clawHi);
+  ctx.restore();
+
+  // === Front Colossal Armored Flippers with Barnacles & Claws ===
+  ctx.save();
+  ctx.translate(108, 76);
+  ctx.rotate(0.32 + swim * 0.16);
+  ctx.fillStyle = pal.flipper;
+  ctx.strokeStyle = '#091516';
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.ellipse(38, 12, 86, 34, 0.14, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = pal.flipperLight;
+  ctx.beginPath();
+  ctx.ellipse(18, 4, 24, 13, 0.15, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(54, 12, 20, 11, 0.18, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = variant === 'coral' ? '#fde68a' : '#9ea69c';
+  ctx.beginPath();
+  ctx.arc(8, 22, 6, 0, Math.PI * 2);
+  ctx.arc(24, 27, 4.5, 0, Math.PI * 2);
+  ctx.arc(48, -2, 5, 0, Math.PI * 2);
+  ctx.fill();
+  drawTurtleHorn(ctx, 102, 4, 138, -2, 16, pal.claw, pal.clawHi);
+  drawTurtleHorn(ctx, 108, 18, 142, 24, 16, pal.claw, pal.clawHi);
+  drawTurtleHorn(ctx, 96, 30, 124, 42, 14, pal.claw, pal.clawHi);
+  ctx.restore();
+
+  ctx.save();
+  ctx.translate(106, -64);
+  ctx.rotate(-0.42 - swim * 0.12);
+  ctx.fillStyle = pal.body;
+  ctx.strokeStyle = '#091516';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.ellipse(32, -8, 76, 30, -0.1, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  drawTurtleHorn(ctx, 92, -16, 124, -24, 14, pal.claw, pal.clawHi);
+  drawTurtleHorn(ctx, 96, -2, 126, -2, 13, pal.claw, pal.clawHi);
+  ctx.restore();
+
+  // === Monumental Horned Dragon-Turtle Head (variant-specific silhouette!) ===
+  const headBob = Math.sin(t * 0.6 + turtle.glyphSeed) * 4.5;
+  ctx.save();
+  ctx.translate(216, 6 + headBob);
+
+  ctx.fillStyle = pal.body;
+  ctx.strokeStyle = '#091516';
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.moveTo(-26, -34);
+  ctx.lineTo(26, -28);
+  ctx.lineTo(30, 32);
+  ctx.lineTo(-26, 36);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  if (variant === 'glacial') {
+    // Tall crystalline crown horns
+    drawTurtleHorn(ctx, 12, -24, -44, -84, 24, pal.horn, pal.hornHi);
+    drawTurtleHorn(ctx, 28, -18, -16, -68, 20, pal.spike, pal.hornHi);
+    drawTurtleHorn(ctx, 42, -16, 22, -52, 15, pal.horn, pal.hornHi);
+  } else if (variant === 'coral') {
+    // Branching reef coral antlers
+    drawTurtleHorn(ctx, 16, -22, -28, -72, 18, pal.horn, pal.hornHi);
+    drawTurtleHorn(ctx, -4, -44, -4, -82, 11, pal.horn, pal.hornHi);
+    drawTurtleHorn(ctx, 32, -14, 10, -56, 16, '#0d9488', '#99f6e4');
+  } else if (variant === 'obsidian') {
+    // Heavy demonic swept-back magma horns
+    drawTurtleHorn(ctx, 16, -22, -48, -74, 26, pal.horn, pal.hornHi);
+    drawTurtleHorn(ctx, 36, -12, -10, -48, 20, pal.horn, '#fb923c');
+    drawTurtleHorn(ctx, 14, 24, -28, 60, 16, pal.horn, pal.hornHi);
+  } else {
+    // Jade ancient dragon-turtle horns
+    drawTurtleHorn(ctx, 18, -22, -32, -68, 22, pal.horn, pal.hornHi);
+    drawTurtleHorn(ctx, 32, -14, -10, -52, 18, pal.horn, pal.hornHi);
+    drawTurtleHorn(ctx, 14, 24, -20, 56, 14, pal.horn, pal.hornHi);
+  }
+
+  // Heavy craggy skull
+  ctx.fillStyle = pal.head;
+  ctx.beginPath();
+  ctx.ellipse(42, 0, 56, 34, 0.08, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Armored forehead ridge
+  ctx.fillStyle = pal.headRidge;
+  ctx.beginPath();
+  ctx.moveTo(6, -16);
+  ctx.lineTo(74, -22);
+  ctx.lineTo(86, -4);
+  ctx.lineTo(20, -2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Hooked leviathan beak & jagged lower jaw
+  ctx.fillStyle = pal.beak;
+  ctx.beginPath();
+  ctx.moveTo(76, -8);
+  ctx.lineTo(114, 2);
+  ctx.lineTo(96, 18);
+  ctx.lineTo(72, 12);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Lower jaw fang spikes
+  ctx.fillStyle = '#e2dcd0';
+  ctx.beginPath();
+  ctx.moveTo(76, 13);
+  ctx.lineTo(84, 5);
+  ctx.lineTo(90, 14);
+  ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(60, 15);
+  ctx.lineTo(66, 7);
+  ctx.lineTo(72, 15);
+  ctx.closePath();
+  ctx.fill();
+
+  // Hanging tendrils from chin
+  const sway = Math.sin(t * 1.4 + turtle.glyphSeed) * 6;
+  ctx.strokeStyle = pal.kelp;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(46, 26);
+  ctx.quadraticCurveTo(42 + sway, 46, 34 + sway * 1.2, 62);
+  ctx.moveTo(60, 22);
+  ctx.quadraticCurveTo(60 - sway * 0.6, 40, 56 + sway, 52);
+  ctx.stroke();
+
+  // Glowing ancient eye socket
+  ctx.fillStyle = '#091516';
+  ctx.beginPath();
+  ctx.ellipse(54, -8, 12, 7.5, -0.1, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = awake ? '#fef08a' : pal.eyeSleep;
+  ctx.shadowColor = awake ? '#facc15' : pal.eyeSleepGlow;
+  ctx.shadowBlur = awake ? 18 : 10;
+  ctx.beginPath();
+  ctx.ellipse(56, -8, 7.5, 4.5, -0.1, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(58, -10, 3, 4);
+
+  // Nostril glow/foam
+  ctx.fillStyle = variant === 'obsidian' ? '#fdba74' : '#99f6e4';
+  ctx.fillRect(92, -3, 4, 3);
+  ctx.restore();
+
+  // === Colossal Craggy Ancient Shell Dome ===
+  const shellRy = 128 + breathe;
+  const rimSpikes: Array<{ x: number; y: number; tx: number; ty: number; w: number }> = [
+    { x: -206, y: -34, tx: -242, ty: -62, w: 28 },
+    { x: -168, y: -88, tx: -196, ty: -128, w: 30 },
+    { x: -96, y: -116, tx: -112, ty: -162, w: 32 },
+    { x: -12, y: -124, tx: -12, ty: -172, w: 34 },
+    { x: 76, y: -116, tx: 90, ty: -160, w: 32 },
+    { x: 158, y: -86, tx: 184, ty: -122, w: 28 },
+    { x: -196, y: 52, tx: -230, ty: 78, w: 26 },
+    { x: -120, y: 98, tx: -140, ty: 132, w: 28 },
+    { x: 120, y: 96, tx: 142, ty: 128, w: 26 },
+    { x: 186, y: 54, tx: 214, ty: 78, w: 24 },
+  ];
+  for (const sp of rimSpikes) {
+    drawTurtleHorn(ctx, sp.x, sp.y, sp.tx, sp.ty, sp.w, pal.spike, pal.spikeHi);
+  }
+
+  // Deep armored basalt shell underside
+  ctx.fillStyle = pal.shellBase;
+  ctx.strokeStyle = '#060d0e';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.ellipse(0, 6, 228, shellRy, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Craggy outer rim
+  ctx.fillStyle = awake ? pal.shellRimAwake : pal.shellRim;
+  ctx.beginPath();
+  ctx.ellipse(0, -4, 218, shellRy - 8, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Main upper craggy stone carapace
+  ctx.fillStyle = awake ? pal.shellTopAwake : pal.shellTop;
+  ctx.beginPath();
+  ctx.ellipse(0, -16, 200, shellRy - 20, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Massive carved hexagonal ancient scute plates + variant fissure runes
+  const scutes: Array<{ x: number; y: number; rx: number; ry: number; c: string }> = [
+    { x: 0, y: -64, rx: 56, ry: 32, c: awake ? pal.scuteAwake : pal.scute },
+    { x: -84, y: -52, rx: 48, ry: 28, c: pal.scute },
+    { x: 84, y: -52, rx: 48, ry: 28, c: pal.scute },
+    { x: -124, y: 10, rx: 46, ry: 26, c: pal.scuteDark },
+    { x: 124, y: 10, rx: 46, ry: 26, c: pal.scuteDark },
+    { x: -56, y: 26, rx: 50, ry: 26, c: awake ? pal.scuteAwake : pal.scute },
+    { x: 56, y: 26, rx: 50, ry: 26, c: awake ? pal.scuteAwake : pal.scute },
+  ];
+  for (const sc of scutes) {
+    ctx.fillStyle = sc.c;
+    ctx.strokeStyle = awake || variant === 'obsidian' || variant === 'glacial' ? pal.vein : '#0f2120';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.ellipse(sc.x, sc.y, sc.rx, sc.ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.fillRect(Math.round(sc.x - sc.rx * 0.45), Math.round(sc.y - sc.ry * 0.46), Math.round(sc.rx * 0.8), 5);
+    ctx.strokeStyle = variant === 'obsidian' ? 'rgba(251, 146, 60, 0.65)' : 'rgba(7, 17, 18, 0.55)';
+    ctx.lineWidth = variant === 'obsidian' ? 2.2 : 1.6;
+    ctx.beginPath();
+    ctx.moveTo(sc.x - sc.rx * 0.35, sc.y - 2);
+    ctx.lineTo(sc.x - sc.rx * 0.05, sc.y + sc.ry * 0.25);
+    ctx.lineTo(sc.x + sc.rx * 0.28, sc.y + sc.ry * 0.1);
+    ctx.stroke();
+  }
+
+  // Variant surface patches
+  const mossSpots = [
+    [-162, -26, 36, 16],
+    [138, -32, 42, 18],
+    [-148, 42, 32, 14],
+    [118, 56, 38, 15],
+  ];
+  for (const [mx, my, mw, mh] of mossSpots) {
+    ctx.fillStyle = pal.moss;
+    ctx.fillRect(mx, my, mw, mh);
+    ctx.fillStyle = pal.mossHi;
+    ctx.fillRect(mx + 4, my, mw - 10, mh * 0.45);
+  }
+
+  // Distinct sleeping crown sprite per turtle subspecies!
+  if (!awake) {
+    if (variant === 'glacial') {
+      // Towering jagged glacier ice spires
+      drawTurtleHorn(ctx, -40, -48, -56, -126, 30, '#0ea5e9', '#e0f2fe');
+      drawTurtleHorn(ctx, 8, -56, 12, -142, 36, '#38bdf8', '#ffffff');
+      drawTurtleHorn(ctx, 56, -44, 72, -112, 26, '#0284c7', '#bae6fd');
+    } else if (variant === 'obsidian') {
+      // Smoking volcanic caldera rim & glowing lava pool
+      ctx.fillStyle = '#1c1917';
+      ctx.beginPath();
+      ctx.ellipse(0, -46, 56, 28, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ea580c';
+      ctx.beginPath();
+      ctx.ellipse(0, -46, 34, 16, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.ellipse(0, -46, 16, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+      drawTurtleHorn(ctx, -56, -42, -74, -108, 28, '#292524', '#ea580c');
+      drawTurtleHorn(ctx, 56, -42, 74, -104, 28, '#292524', '#f97316');
+    } else if (variant === 'coral') {
+      // Vibrant branching coral reef crown
+      drawTurtleHorn(ctx, -38, -42, -62, -112, 22, '#f43f5e', '#fecdd3');
+      drawTurtleHorn(ctx, -8, -48, -4, -126, 24, '#14b8a6', '#99f6e4');
+      drawTurtleHorn(ctx, 34, -44, 58, -106, 22, '#fb7185', '#ffe4e6');
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(-18, -32, 9, 0, Math.PI * 2);
+      ctx.arc(24, -26, 8, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Jade moss monoliths & glowing runes
+      ctx.fillStyle = '#3c4c47';
+      ctx.fillRect(-38, -76, 18, 34);
+      ctx.fillRect(14, -84, 22, 42);
+      ctx.fillStyle = '#58a865';
+      ctx.fillRect(-46, -86, 34, 16);
+      ctx.fillRect(6, -98, 40, 20);
+      ctx.fillStyle = 'rgba(103, 232, 249, 0.55)';
+      ctx.fillRect(-32, -62, 6, 4);
+      ctx.fillRect(22, -68, 6, 4);
+    }
+  }
+
+  // Misty veil if outer sea isn't unlocked yet (strictly atmospheric — zero hints/text!)
+  if (!seaUnlocked && !awake) {
+    ctx.fillStyle = 'rgba(10, 28, 44, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(0, -4, 246, shellRy + 12, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+
+  // === Awakened 6x6 Isometric Living Stone Terrace + Depth-Sorted Buildings ===
+  if (awake) {
+    const n = TURTLE_SHELL_GRID_SIZE;
+    const halfGridW = n * (SHELL_TILE_W / 2);
+    const halfGridH = n * (SHELL_TILE_H / 2);
+    const terraceScale = Math.max(0.86, tScale * 0.94);
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(terraceScale, terraceScale);
+
+    // Thick carved cliff rim under the 6x6 diamond platform
+    ctx.fillStyle = '#3f3a33';
+    ctx.beginPath();
+    ctx.moveTo(0, SHELL_TERRACE_OFFSET_Y - halfGridH + 14);
+    ctx.lineTo(halfGridW, SHELL_TERRACE_OFFSET_Y + 14);
+    ctx.lineTo(0, SHELL_TERRACE_OFFSET_Y + halfGridH + 18);
+    ctx.lineTo(-halfGridW, SHELL_TERRACE_OFFSET_Y + 14);
+    ctx.closePath();
+    ctx.fill();
+
+    // Base stone plateau surface
+    ctx.fillStyle = '#6f6b60';
+    ctx.beginPath();
+    ctx.moveTo(0, SHELL_TERRACE_OFFSET_Y - halfGridH);
+    ctx.lineTo(halfGridW, SHELL_TERRACE_OFFSET_Y);
+    ctx.lineTo(0, SHELL_TERRACE_OFFSET_Y + halfGridH);
+    ctx.lineTo(-halfGridW, SHELL_TERRACE_OFFSET_Y);
+    ctx.closePath();
+    ctx.fill();
+
+    // Draw all 36 (6x6) isometric cells
+    for (let row = 0; row < n; row++) {
+      for (let col = 0; col < n; col++) {
+        const idx = row * n + col;
+        const { dx, dy } = getTurtleShellCellOffset(idx);
+        ctx.fillStyle = (row + col) % 2 === 0 ? pal.terraceA : pal.terraceB;
+        ctx.beginPath();
+        ctx.moveTo(dx, dy - SHELL_TILE_H / 2);
+        ctx.lineTo(dx + SHELL_TILE_W / 2, dy);
+        ctx.lineTo(dx, dy + SHELL_TILE_H / 2);
+        ctx.lineTo(dx - SHELL_TILE_W / 2, dy);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(253, 224, 71, 0.24)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    }
+
+    // Glowing arcane outer frame around the 6x6 terrace
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.72)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(0, SHELL_TERRACE_OFFSET_Y - halfGridH);
+    ctx.lineTo(halfGridW, SHELL_TERRACE_OFFSET_Y);
+    ctx.lineTo(0, SHELL_TERRACE_OFFSET_Y + halfGridH);
+    ctx.lineTo(-halfGridW, SHELL_TERRACE_OFFSET_Y);
+    ctx.closePath();
+    ctx.stroke();
+
+    // Draw all occupied buildings sorted back-to-front by row+col
+    const sortedSlots = [...turtle.slots].sort((a, b) => {
+      const ca = getTurtleShellCellOffset(a.slotIndex);
+      const cb = getTurtleShellCellOffset(b.slotIndex);
+      return ca.row + ca.col - (cb.row + cb.col);
+    });
+    for (const slot of sortedSlots) {
+      const cell = getTurtleShellCellOffset(slot.slotIndex);
+      const sp = getBuildingSprite(slot.buildingDefId, 1);
+      drawSprite(ctx, sp, cell.dx, cell.dy + 6, PIXEL_SCALE * 0.85);
+    }
+
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
 export function renderWorld(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -966,11 +1710,11 @@ export function renderWorld(
   // Enforce razor-sharp nearest-neighbor pixel art scaling!
   ctx.imageSmoothingEnabled = false;
 
-  // Warm sunlit medieval valley backdrop
+  // Deep uncharted ocean backdrop surrounding the island
   const bg = ctx.createLinearGradient(0, 0, 0, height);
-  bg.addColorStop(0, '#273c32');
-  bg.addColorStop(0.5, '#1d2920');
-  bg.addColorStop(1, '#14110c');
+  bg.addColorStop(0, '#0f2433');
+  bg.addColorStop(0.5, '#0b1b28');
+  bg.addColorStop(1, '#07121c');
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, width, height);
 
@@ -998,6 +1742,69 @@ export function renderWorld(
   const visBottom = cam.y + halfH + TILE_H * 4;
 
   const rot: MapRotation = cam.rotation || 0;
+
+  // 0. Extensive outer ocean ring surrounding the entire 48x48 island
+  const seaMin = -SEA_RING_WIDTH;
+  const seaMax = GRID_SIZE + SEA_RING_WIDTH - 1;
+  const seaUnlocked = !!state.seaUnlocked;
+  for (let ry = seaMin; ry <= seaMax; ry++) {
+    for (let rx = seaMin; rx <= seaMax; rx++) {
+      // Skip the inner island square (drawn next)
+      if (rx >= 0 && rx < GRID_SIZE && ry >= 0 && ry < GRID_SIZE) continue;
+      const sx = (rx - ry) * (TILE_W / 2);
+      const sy = (rx + ry) * (TILE_H / 2);
+      if (sx < visLeft || sx > visRight || sy < visTop || sy > visBottom) continue;
+
+      const sp = getTerrainSprite(`water_${(waterFrame + Math.abs(rx + ry)) % 2}`);
+      drawSprite(ctx, sp, sx, sy, PIXEL_SCALE);
+
+      // Subtle foam hugging the coastline of the inner island
+      const nearCoast =
+        rx >= -1 && rx <= GRID_SIZE && ry >= -1 && ry <= GRID_SIZE;
+      if (nearCoast) {
+        ctx.fillStyle = 'rgba(224, 242, 254, 0.22)';
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - TILE_H / 2 + 2);
+        ctx.lineTo(sx + TILE_W / 2 - 4, sy);
+        ctx.lineTo(sx, sy + TILE_H / 2 - 2);
+        ctx.lineTo(sx - TILE_W / 2 + 4, sy);
+        ctx.closePath();
+        ctx.fill();
+      } else if (!seaUnlocked) {
+        // Darker misty tint over the locked outer sea ring
+        ctx.fillStyle = 'rgba(7, 20, 34, 0.42)';
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - TILE_H / 2);
+        ctx.lineTo(sx + TILE_W / 2, sy);
+        ctx.lineTo(sx, sy + TILE_H / 2);
+        ctx.lineTo(sx - TILE_W / 2, sy);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Outer ocean horizon edge border
+      if (rx === seaMax) {
+        ctx.fillStyle = '#082032';
+        ctx.beginPath();
+        ctx.moveTo(sx + TILE_W / 2, sy);
+        ctx.lineTo(sx, sy + TILE_H / 2);
+        ctx.lineTo(sx, sy + TILE_H / 2 + 16);
+        ctx.lineTo(sx + TILE_W / 2, sy + 16);
+        ctx.closePath();
+        ctx.fill();
+      }
+      if (ry === seaMax) {
+        ctx.fillStyle = '#051724';
+        ctx.beginPath();
+        ctx.moveTo(sx - TILE_W / 2, sy);
+        ctx.lineTo(sx, sy + TILE_H / 2);
+        ctx.lineTo(sx, sy + TILE_H / 2 + 16);
+        ctx.lineTo(sx - TILE_W / 2, sy + 16);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+  }
 
   // 1. Draw crisp pixel-art terrain tiles in rotated back-to-front order
   for (let ry = 0; ry < GRID_SIZE; ry++) {
@@ -1581,6 +2388,20 @@ export function renderWorld(
     });
   }
 
+  // 4b. Colossal ancient sea-monster turtles swimming around the outer ocean ring
+  const hasTower = state.buildings.some((b) => b.defId === 'torre_linguistica' && b.isOpen);
+  for (const turtle of state.turtles || []) {
+    if (turtle.status === 'gone') continue;
+    const { sx, sy } = gridToIso(turtle.x, turtle.y, rot);
+    if (sx < visLeft - 360 || sx > visRight + 360 || sy < visTop - 260 || sy > visBottom + 260) continue;
+    const { rx, ry } = rotateGridCoords(turtle.x, turtle.y, rot);
+    const isHov = opts.hoverTurtleId === turtle.id;
+    items.push({
+      depth: rx + ry + 0.12,
+      draw: () => drawColossalTurtle(ctx, turtle, t, seaUnlocked, hasTower, isHov, rot),
+    });
+  }
+
   for (const v of state.visitors) {
     if (!v.alive || v.state === 'IN_BUILDING' || v.state === 'ON_QUEST') continue;
     const { rx, ry } = rotateGridCoords(v.x, v.y, rot);
@@ -1589,17 +2410,24 @@ export function renderWorld(
       (opts.selectedEntity?.type === 'visitor' && opts.selectedEntity.id === v.id) ||
       (opts.hoverVisitorId === v.id && !isHeld);
     const isSameParty = !!selectedPartyId && v.partyId === selectedPartyId;
+    const onShell = !!v.onTurtleId;
+    const shellOff =
+      onShell && typeof v.turtleSlotIndex === 'number'
+        ? getTurtleShellCellOffset(v.turtleSlotIndex)
+        : null;
     items.push({
-      depth: rx + ry + 0.28,
+      depth: rx + ry + (onShell ? 0.65 : 0.28),
       draw: () => {
+        ctx.save();
+        if (shellOff) ctx.translate(shellOff.dx, shellOff.dy);
+        else if (onShell) ctx.translate(0, SHELL_TERRACE_OFFSET_Y);
         if (isHeld) {
-          ctx.save();
           ctx.globalAlpha = 0.25;
           drawVisitor(ctx, v, t, false, isSameParty, rot);
-          ctx.restore();
         } else {
           drawVisitor(ctx, v, t, isSel, isSameParty, rot);
         }
+        ctx.restore();
       },
     });
   }
@@ -1724,11 +2552,28 @@ export function pickEntityAtScreen(
   visitor: Visitor | null;
   monster: MonsterUnit | null;
   building: BuildingInstance | null;
+  turtle: GiantTurtle | null;
   tile: { x: number; y: number };
 } {
   const px = (clientX - rect.left - rect.width / 2) / cam.zoom + cam.x;
   const py = (clientY - rect.top - rect.height / 2) / cam.zoom + cam.y;
   const rot: MapRotation = cam.rotation || 0;
+
+  // 0. Colossal ancient sea-monster turtles in the outer ocean ring (generous elliptical hitbox)
+  let closestTurtle: GiantTurtle | null = null;
+  let closestTurtleDist = Infinity;
+  for (const turtle of state.turtles || []) {
+    if (turtle.status === 'gone' || turtle.status === 'sinking') continue;
+    const ts = turtle.scale ?? 1.0;
+    const { sx, sy } = gridToIso(turtle.x, turtle.y, rot);
+    const nx = (px - sx) / (270 * ts);
+    const ny = (py - (sy - 10 * ts)) / (145 * ts);
+    const ellip = nx * nx + ny * ny;
+    if (ellip <= 1.0 && ellip < closestTurtleDist) {
+      closestTurtleDist = ellip;
+      closestTurtle = turtle;
+    }
+  }
 
   // 1. Alive visible visitors (generous clickable hitbox)
   let closestV: Visitor | null = null;
@@ -1818,5 +2663,5 @@ export function pickEntityAtScreen(
     building = decorSpriteHit;
   }
 
-  return { visitor: closestV, monster: closestM, building, tile };
+  return { visitor: closestV, monster: closestM, building, turtle: closestTurtle, tile };
 }

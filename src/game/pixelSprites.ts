@@ -1865,6 +1865,320 @@ export function getBuildingSprite(defId: string, mergeTier = 1): PixelSprite {
       break;
     }
 
+    case 'torre_linguistica': {
+      const p = new PixelPainter(44, 62);
+      const cx = 22;
+      const cy = 50;
+      // Stepped carved slate base
+      p.isoDiamond(cx, cy + 2, 16, 8, '#334155');
+      p.isoBox(cx, cy, 12, 6, 6, '#64748b', '#475569', '#334155');
+      // Tall cylindrical scholarly stone tower
+      p.rect(cx - 8, cy - 32, 16, 29, '#94a3b8');
+      p.rect(cx - 8, cy - 32, 6, 29, '#cbd5e1');
+      p.rect(cx + 3, cy - 32, 5, 29, '#64748b');
+      // Illuminated carved glyph bands wrapping the spire
+      p.rect(cx - 8, cy - 12, 16, 2, '#0ea5e9');
+      p.px(cx - 5, cy - 12, '#e0f2fe');
+      p.px(cx + 1, cy - 12, '#fde047');
+      p.rect(cx - 8, cy - 22, 16, 2, '#0ea5e9');
+      p.px(cx - 2, cy - 22, '#e0f2fe');
+      p.px(cx + 4, cy - 22, '#fde047');
+      // Narrow archive lancet windows
+      p.rect(cx - 2, cy - 29, 4, 5, '#0f172a');
+      p.rect(cx - 1, cy - 28, 2, 3, '#7dd3fc');
+      p.rect(cx - 3, cy - 7, 6, 7, '#1e293b');
+      p.rect(cx - 2, cy - 6, 4, 2, '#38bdf8');
+      // Upper balcony ring
+      p.rect(cx - 10, cy - 35, 20, 4, '#475569');
+      p.rect(cx - 10, cy - 36, 20, 1, '#e2e8f0');
+      // Observatory dome in deep indigo & brass
+      p.ellipse(cx, cy - 41, 9, 6, '#1e3a8a');
+      p.ellipse(cx - 2, cy - 42, 5, 4, '#2563eb');
+      p.rect(cx - 1, cy - 52, 2, 8, '#eab308');
+      // Astrolabe glowing crystal finial
+      p.poly([[cx, cy - 57], [cx - 3, cy - 53], [cx, cy - 49], [cx + 3, cy - 53]], '#7dd3fc');
+      p.px(cx, cy - 53, '#ffffff');
+      p.outline('#0f172a');
+      sp = p.toSprite(cx, cy);
+      break;
+    }
+
+    case 'boneco_neve': {
+      const p = new PixelPainter(26, 32);
+      const cx = 13;
+      const cy = 26;
+      // Soft snow mound base
+      p.ellipse(cx, cy + 1, 7, 3, '#cbd5e1');
+      p.ellipse(cx, cy, 6, 2, '#f8fafc');
+      // Bottom snowball
+      p.ellipse(cx, cy - 4, 6, 5, '#e2e8f0');
+      p.ellipse(cx - 1, cy - 5, 4.5, 4, '#ffffff');
+      // Middle snowball & coal buttons
+      p.ellipse(cx, cy - 11, 5, 4, '#e2e8f0');
+      p.ellipse(cx - 1, cy - 12, 3.8, 3, '#ffffff');
+      p.px(cx, cy - 11, '#1e293b');
+      p.px(cx, cy - 8, '#1e293b');
+      // Twig arms
+      p.line(cx - 4, cy - 12, cx - 10, cy - 16, '#78350f');
+      p.line(cx - 8, cy - 15, cx - 9, cy - 18, '#78350f');
+      p.line(cx + 4, cy - 12, cx + 10, cy - 15, '#78350f');
+      p.line(cx + 8, cy - 14, cx + 10, cy - 18, '#78350f');
+      // Cozy red scarf
+      p.rect(cx - 4, cy - 15, 8, 2, '#dc2626');
+      p.rect(cx + 2, cy - 14, 2, 5, '#ef4444');
+      // Head
+      p.ellipse(cx, cy - 19, 4, 3.8, '#e2e8f0');
+      p.ellipse(cx - 1, cy - 20, 3, 2.8, '#ffffff');
+      // Eyes & carrot nose
+      p.px(cx - 2, cy - 20, '#0f172a');
+      p.px(cx + 1, cy - 20, '#0f172a');
+      p.rect(cx, cy - 19, 4, 1, '#f97316');
+      p.px(cx + 3, cy - 19, '#ea580c');
+      // Top hat
+      p.rect(cx - 5, cy - 23, 10, 1, '#1e293b');
+      p.rect(cx - 3, cy - 28, 6, 5, '#0f172a');
+      p.rect(cx - 3, cy - 24, 6, 1, '#dc2626');
+      p.outline('#1e293b');
+      sp = p.toSprite(cx, cy);
+      break;
+    }
+
+    case 'pinheiro_nevado': {
+      const p = new PixelPainter(30, 40);
+      const cx = 15;
+      const cy = 34;
+      p.ellipse(cx, cy + 1, 7, 2.5, '#cbd5e1');
+      p.rect(cx - 2, cy - 7, 4, 8, '#5c3a21');
+      // Layered dark evergreen pine boughs with fluffy snow caps
+      const tiers = [
+        { y: cy - 8, w: 11, h: 7 },
+        { y: cy - 15, w: 9, h: 7 },
+        { y: cy - 22, w: 7, h: 7 },
+        { y: cy - 28, w: 4, h: 6 },
+      ];
+      for (const tier of tiers) {
+        p.poly(
+          [
+            [cx, tier.y - tier.h],
+            [cx - tier.w, tier.y],
+            [cx + tier.w, tier.y],
+          ],
+          '#1e4d45'
+        );
+        p.poly(
+          [
+            [cx, tier.y - tier.h],
+            [cx - tier.w + 1, tier.y - 2],
+            [cx + tier.w - 3, tier.y - 2],
+          ],
+          '#2d6b5e'
+        );
+        // Fluffy snow cap hugging each bough
+        p.poly(
+          [
+            [cx, tier.y - tier.h],
+            [cx - Math.max(2, tier.w - 2), tier.y - 3],
+            [cx + Math.max(2, tier.w - 2), tier.y - 3],
+          ],
+          '#f1f5f9'
+        );
+        p.px(cx, tier.y - tier.h + 1, '#ffffff');
+      }
+      p.outline('#0f2626');
+      sp = p.toSprite(cx, cy);
+      break;
+    }
+
+    case 'lanterna_gelo': {
+      const p = new PixelPainter(22, 34);
+      const cx = 11;
+      const cy = 28;
+      p.ellipse(cx, cy + 1, 5, 2, '#cbd5e1');
+      // Sculpted frost stone pillar
+      p.rect(cx - 2, cy - 15, 4, 15, '#94a3b8');
+      p.rect(cx - 1, cy - 15, 2, 15, '#e0f2fe');
+      // Base pedestal & curved lantern cage
+      p.rect(cx - 4, cy - 2, 8, 2, '#64748b');
+      p.rect(cx - 4, cy - 16, 8, 2, '#7dd3fc');
+      p.rect(cx - 3, cy - 22, 6, 6, '#0ea5e9');
+      p.rect(cx - 2, cy - 21, 4, 4, '#7dd3fc');
+      p.rect(cx - 1, cy - 20, 2, 2, '#ffffff');
+      // Pointed ice roof cap
+      p.poly([[cx, cy - 28], [cx - 6, cy - 22], [cx + 6, cy - 22]], '#e0f2fe');
+      p.poly([[cx, cy - 28], [cx, cy - 22], [cx + 6, cy - 22]], '#7dd3fc');
+      p.outline('#0c2940');
+      sp = p.toSprite(cx, cy);
+      break;
+    }
+
+    case 'cristal_geada': {
+      const p = new PixelPainter(30, 36);
+      const cx = 15;
+      const cy = 30;
+      p.ellipse(cx, cy + 1, 9, 3.5, '#cbd5e1');
+      p.ellipse(cx, cy, 7, 2.5, '#e0f2fe');
+      // Left shard
+      p.poly([[cx - 9, cy - 1], [cx - 11, cy - 14], [cx - 5, cy - 18], [cx - 3, cy - 1]], '#0284c7');
+      p.poly([[cx - 9, cy - 1], [cx - 11, cy - 14], [cx - 6, cy - 16], [cx - 5, cy - 1]], '#7dd3fc');
+      // Right shard
+      p.poly([[cx + 3, cy - 1], [cx + 6, cy - 15], [cx + 11, cy - 10], [cx + 8, cy - 1]], '#0369a1');
+      p.poly([[cx + 3, cy - 1], [cx + 6, cy - 15], [cx + 8, cy - 11], [cx + 6, cy - 1]], '#38bdf8');
+      // Towering central frost crystal
+      p.poly([[cx - 5, cy], [cx - 6, cy - 16], [cx, cy - 27], [cx + 6, cy - 16], [cx + 5, cy]], '#0ea5e9');
+      p.poly([[cx - 5, cy], [cx - 6, cy - 16], [cx, cy - 27], [cx, cy]], '#bae6fd');
+      p.line(cx - 2, cy - 21, cx - 2, cy - 8, '#ffffff');
+      p.px(cx + 2, cy - 14, '#e0f2fe');
+      p.outline('#082f49');
+      sp = p.toSprite(cx, cy);
+      break;
+    }
+
+    case 'iglu_decor': {
+      const p = new PixelPainter(34, 28);
+      const cx = 17;
+      const cy = 22;
+      p.ellipse(cx, cy + 1, 13, 5, '#cbd5e1');
+      // Snow dome
+      p.ellipse(cx, cy - 2, 12, 10, '#e2e8f0');
+      p.ellipse(cx - 2, cy - 4, 9, 8, '#f8fafc');
+      p.ellipse(cx - 3, cy - 7, 5, 4, '#ffffff');
+      // Carved ice block seams
+      p.line(cx - 10, cy - 5, cx + 10, cy - 5, '#94a3b8');
+      p.line(cx - 8, cy - 9, cx + 8, cy - 9, '#94a3b8');
+      p.line(cx - 4, cy - 12, cx - 4, cy - 5, '#cbd5e1');
+      p.line(cx + 4, cy - 12, cx + 4, cy - 5, '#cbd5e1');
+      // Tunnel entrance with warm cozy glow inside
+      p.rect(cx - 4, cy - 6, 8, 8, '#e2e8f0');
+      p.rect(cx - 3, cy - 5, 6, 7, '#0f172a');
+      p.rect(cx - 2, cy - 3, 4, 5, '#f59e0b');
+      p.rect(cx - 1, cy - 1, 2, 3, '#fef08a');
+      p.outline('#334155');
+      sp = p.toSprite(cx, cy);
+      break;
+    }
+
+    case 'arco_gelo': {
+      const p = new PixelPainter(40, 42);
+      const cx = 20;
+      const cy = 35;
+      p.ellipse(cx - 11, cy + 1, 5, 2.5, '#cbd5e1');
+      p.ellipse(cx + 11, cy + 1, 5, 2.5, '#cbd5e1');
+      // Left and right sculpted glacier pillars
+      p.rect(cx - 14, cy - 22, 6, 23, '#0284c7');
+      p.rect(cx - 14, cy - 22, 3, 23, '#bae6fd');
+      p.rect(cx + 8, cy - 22, 6, 23, '#0284c7');
+      p.rect(cx + 8, cy - 22, 3, 23, '#bae6fd');
+      // Pillar base caps
+      p.rect(cx - 15, cy - 2, 8, 2, '#e0f2fe');
+      p.rect(cx + 7, cy - 2, 8, 2, '#e0f2fe');
+      // Clean hollow frozen archway crown
+      p.poly(
+        [
+          [cx - 15, cy - 21],
+          [cx - 11, cy - 30],
+          [cx, cy - 35],
+          [cx + 11, cy - 30],
+          [cx + 15, cy - 21],
+          [cx + 9, cy - 20],
+          [cx + 5, cy - 26],
+          [cx, cy - 28],
+          [cx - 5, cy - 26],
+          [cx - 9, cy - 20],
+        ],
+        '#38bdf8'
+      );
+      p.poly(
+        [
+          [cx - 15, cy - 21],
+          [cx - 11, cy - 30],
+          [cx, cy - 35],
+          [cx + 11, cy - 30],
+          [cx + 15, cy - 21],
+          [cx + 10, cy - 24],
+          [cx, cy - 30],
+          [cx - 10, cy - 24],
+        ],
+        '#e0f2fe'
+      );
+      // Hanging sparkling icicles
+      p.poly([[cx - 7, cy - 22], [cx - 6, cy - 14], [cx - 5, cy - 22]], '#7dd3fc');
+      p.poly([[cx - 1, cy - 27], [cx, cy - 18], [cx + 1, cy - 27]], '#ffffff');
+      p.poly([[cx + 5, cy - 22], [cx + 6, cy - 15], [cx + 7, cy - 22]], '#7dd3fc');
+      // Spire crystal finial
+      p.poly([[cx, cy - 41], [cx - 3, cy - 35], [cx, cy - 30], [cx + 3, cy - 35]], '#67e8f9');
+      p.px(cx, cy - 35, '#ffffff');
+      p.outline('#0c2940');
+      sp = p.toSprite(cx, cy);
+      break;
+    }
+
+    case 'masmorra_cidadela_glaciar': {
+      const p = new PixelPainter(48, 56);
+      const cx = 24;
+      const cy = 46;
+      // Frosted rocky island base
+      p.isoDiamond(cx, cy + 2, 20, 10, '#94a3b8');
+      p.isoDiamond(cx, cy, 18, 9, '#e0f2fe');
+      // Side ice bastions
+      p.rect(cx - 16, cy - 22, 8, 22, '#38bdf8');
+      p.rect(cx - 16, cy - 22, 3, 22, '#e0f2fe');
+      p.poly([[cx - 17, cy - 22], [cx - 12, cy - 36], [cx - 7, cy - 22]], '#7dd3fc');
+      p.rect(cx + 8, cy - 22, 8, 22, '#0284c7');
+      p.rect(cx + 8, cy - 22, 3, 22, '#7dd3fc');
+      p.poly([[cx + 7, cy - 22], [cx + 12, cy - 36], [cx + 17, cy - 22]], '#38bdf8');
+      // Central frozen citadel keep
+      p.rect(cx - 10, cy - 30, 20, 30, '#0ea5e9');
+      p.rect(cx - 10, cy - 30, 7, 30, '#bae6fd');
+      p.rect(cx + 4, cy - 30, 6, 30, '#0369a1');
+      // Jagged glacier spires crowning the keep
+      p.poly([[cx - 9, cy - 30], [cx - 5, cy - 46], [cx, cy - 30]], '#e0f2fe');
+      p.poly([[cx - 2, cy - 30], [cx + 2, cy - 50], [cx + 6, cy - 30]], '#67e8f9');
+      p.poly([[cx + 4, cy - 30], [cx + 8, cy - 43], [cx + 10, cy - 30]], '#bae6fd');
+      // Glowing cyan dungeon portal
+      p.rect(cx - 5, cy - 12, 10, 13, '#082f49');
+      p.rect(cx - 3, cy - 10, 6, 11, '#0c4a6e');
+      p.rect(cx - 2, cy - 7, 4, 8, '#38bdf8');
+      p.px(cx, cy - 5, '#ffffff');
+      // Frosted rune windows
+      p.rect(cx - 6, cy - 24, 3, 4, '#e0f2fe');
+      p.rect(cx + 3, cy - 24, 3, 4, '#e0f2fe');
+      p.outline('#082f49');
+      sp = p.toSprite(cx, cy);
+      break;
+    }
+
+    case 'masmorra_abismo_permafrost': {
+      const p = new PixelPainter(50, 58);
+      const cx = 25;
+      const cy = 48;
+      // Dark arctic rift crater base
+      p.isoDiamond(cx, cy + 2, 22, 11, '#0f172a');
+      p.isoDiamond(cx, cy, 19, 9.5, '#1e3a8a');
+      // Swirling permafrost abyss pit
+      p.ellipse(cx, cy - 2, 13, 6.5, '#082f49');
+      p.ellipse(cx, cy - 2, 9, 4.5, '#06b6d4');
+      p.ellipse(cx, cy - 2, 5, 2.5, '#cffafe');
+      // Towering jagged obsidian-ice fangs framing the abyss
+      p.poly([[cx - 20, cy - 2], [cx - 17, cy - 34], [cx - 9, cy - 10]], '#0369a1');
+      p.poly([[cx - 20, cy - 2], [cx - 17, cy - 34], [cx - 13, cy - 12]], '#bae6fd');
+      p.poly([[cx + 20, cy - 2], [cx + 17, cy - 36], [cx + 9, cy - 10]], '#0c4a6e');
+      p.poly([[cx + 20, cy - 2], [cx + 17, cy - 36], [cx + 14, cy - 14]], '#38bdf8');
+      // Giant northern crown arch of ancient ice horns
+      p.poly([[cx - 12, cy - 10], [cx - 8, cy - 48], [cx, cy - 28]], '#0ea5e9');
+      p.poly([[cx + 12, cy - 10], [cx + 8, cy - 50], [cx, cy - 28]], '#0284c7');
+      p.poly([[cx - 5, cy - 26], [cx, cy - 53], [cx + 5, cy - 26]], '#e0f2fe');
+      // Floating glacial heart crystal inside the arch
+      p.poly([[cx, cy - 34], [cx - 5, cy - 25], [cx, cy - 16], [cx + 5, cy - 25]], '#22d3ee');
+      p.poly([[cx, cy - 32], [cx - 3, cy - 25], [cx, cy - 18], [cx + 3, cy - 25]], '#ecfeff');
+      // Blazing icy runes
+      p.px(cx - 13, cy - 18, '#67e8f9');
+      p.px(cx + 13, cy - 20, '#67e8f9');
+      p.px(cx, cy - 44, '#ffffff');
+      p.outline('#020617');
+      sp = p.toSprite(cx, cy);
+      break;
+    }
+
     case 'cacto': {
       const p = new PixelPainter(22, 28);
       const cx = 11;
@@ -3153,6 +3467,141 @@ export function getMonsterSprite(
       p.line(cx - 5, cy - 33, cx - 10, cy - 41, horn);
       p.line(cx + 5, cy - 33, cx + 10, cy - 41, horn);
       p.outline('#0c0612');
+      break;
+    }
+
+    case 'lobo_tundra': {
+      p = new PixelPainter(30, 26);
+      cx = 15;
+      cy = 20;
+      const fur = '#e2e8f0';
+      const shade = '#94a3b8';
+      const frost = '#38bdf8';
+      // Legs
+      p.rect(cx - 8, cy - 5, 3, 6, shade);
+      p.rect(cx - 3, cy - 5, 3, 6, fur);
+      p.rect(cx + 3, cy - 5, 3, 6, shade);
+      p.rect(cx + 7, cy - 5, 3, 6, fur);
+      // Bushy frost-tipped tail
+      p.poly([[cx - 10, cy - 10], [cx - 14, cy - 14], [cx - 12, cy - 6]], fur);
+      p.px(cx - 13, cy - 13, frost);
+      // Sleek body & thick snow mane
+      p.ellipse(cx, cy - 9, 9, 5, fur);
+      p.ellipse(cx + 4, cy - 12, 6, 5, '#f8fafc');
+      p.ellipse(cx + 1, cy - 11, 5, 2, '#cbd5e1');
+      // Wolf head & pointed ears
+      p.ellipse(cx + 9, cy - 14, 5, 4, '#ffffff');
+      p.poly([[cx + 6, cy - 17], [cx + 8, cy - 22], [cx + 10, cy - 17]], fur);
+      p.poly([[cx + 10, cy - 17], [cx + 12, cy - 21], [cx + 13, cy - 16]], shade);
+      // Snout & icy glowing eye
+      p.rect(cx + 12, cy - 14, 3, 2, '#e2e8f0');
+      p.px(cx + 14, cy - 14, '#0f172a');
+      p.px(cx + 10, cy - 15, frost);
+      p.outline('#1e293b');
+      break;
+    }
+
+    case 'yeti_ancestral': {
+      p = new PixelPainter(38, 40);
+      cx = 19;
+      cy = 33;
+      const fur = '#f1f5f9';
+      const furShade = '#cbd5e1';
+      const skin = '#334155';
+      const ice = '#38bdf8';
+      // Huge snow-packed feet
+      p.rect(cx - 10, cy - 6, 7, 7, furShade);
+      p.rect(cx + 3, cy - 6, 7, 7, furShade);
+      // Hulking shaggy torso
+      p.ellipse(cx, cy - 15, 11, 10, fur);
+      p.ellipse(cx - 1, cy - 17, 8, 7, '#ffffff');
+      // Massive gorilla-like arms
+      p.rect(cx - 15, cy - 22, 6, 17, fur);
+      p.rect(cx - 15, cy - 7, 6, 4, skin);
+      p.rect(cx + 9, cy - 22, 6, 17, furShade);
+      p.rect(cx + 9, cy - 7, 6, 4, skin);
+      // Ice shards protruding from shoulders
+      p.poly([[cx - 11, cy - 23], [cx - 14, cy - 31], [cx - 6, cy - 24]], ice);
+      p.poly([[cx + 11, cy - 23], [cx + 14, cy - 31], [cx + 6, cy - 24]], ice);
+      // Fierce horned face
+      p.ellipse(cx, cy - 26, 7, 6, fur);
+      p.rect(cx - 4, cy - 27, 8, 5, skin);
+      p.px(cx - 2, cy - 26, '#7dd3fc');
+      p.px(cx + 2, cy - 26, '#7dd3fc');
+      p.rect(cx - 3, cy - 23, 6, 1, '#e2e8f0');
+      // Curved bull horns
+      p.line(cx - 5, cy - 30, cx - 10, cy - 35, '#94a3b8');
+      p.line(cx + 5, cy - 30, cx + 10, cy - 35, '#94a3b8');
+      p.outline('#0f172a');
+      break;
+    }
+
+    case 'golem_geada': {
+      p = new PixelPainter(40, 42);
+      cx = 20;
+      cy = 34;
+      const ice = '#38bdf8';
+      const darkIce = '#0369a1';
+      const bright = '#e0f2fe';
+      // Pillar frost legs
+      p.rect(cx - 9, cy - 8, 6, 9, darkIce);
+      p.rect(cx + 3, cy - 8, 6, 9, darkIce);
+      // Massive crystalline chest
+      p.poly([[cx - 11, cy - 22], [cx + 11, cy - 22], [cx + 9, cy - 8], [cx - 9, cy - 8]], ice);
+      p.poly([[cx - 11, cy - 22], [cx, cy - 22], [cx - 2, cy - 8], [cx - 9, cy - 8]], '#7dd3fc');
+      // Glowing core rune
+      p.poly([[cx, cy - 19], [cx - 3, cy - 15], [cx, cy - 11], [cx + 3, cy - 15]], bright);
+      p.px(cx, cy - 15, '#ffffff');
+      // Jagged glacier shoulders
+      p.poly([[cx - 18, cy - 19], [cx - 14, cy - 31], [cx - 8, cy - 22]], bright);
+      p.poly([[cx + 18, cy - 19], [cx + 14, cy - 31], [cx + 8, cy - 22]], '#7dd3fc');
+      // Heavy frost fists
+      p.rect(cx - 17, cy - 14, 7, 10, darkIce);
+      p.rect(cx + 10, cy - 14, 7, 10, darkIce);
+      // Angular ice-helm head
+      p.poly([[cx - 5, cy - 30], [cx + 5, cy - 30], [cx + 4, cy - 22], [cx - 4, cy - 22]], bright);
+      p.rect(cx - 3, cy - 27, 6, 2, '#082f49');
+      p.px(cx - 2, cy - 27, '#ffffff');
+      p.px(cx + 2, cy - 27, '#ffffff');
+      p.outline('#082f49');
+      break;
+    }
+
+    case 'dragao_glacial': {
+      // 2-TILE CALAMITY BOSS: Frost Wyrm of Eternal Winter!
+      p = new PixelPainter(54, 48);
+      cx = 27;
+      cy = 38;
+      const body = '#0284c7';
+      const light = '#bae6fd';
+      const wing = '#38bdf8';
+      const core = weaponLevel >= 3 ? '#ffffff' : '#67e8f9';
+      // Frost aura beneath wings
+      p.ellipse(cx, cy + 2, 22, 6, '#0c4a6e');
+      p.ellipse(cx, cy + 1, 16, 4, '#38bdf8');
+      // Wide crystalline dragon wings
+      p.poly([[cx - 4, cy - 22], [cx - 24, cy - 36], [cx - 21, cy - 14], [cx - 8, cy - 14]], wing);
+      p.poly([[cx - 4, cy - 22], [cx - 24, cy - 36], [cx - 16, cy - 22]], light);
+      p.poly([[cx + 4, cy - 22], [cx + 24, cy - 36], [cx + 21, cy - 14], [cx + 8, cy - 14]], wing);
+      p.poly([[cx + 4, cy - 22], [cx + 24, cy - 36], [cx + 16, cy - 22]], light);
+      // Coiled frost wyrm body & clawed legs
+      p.rect(cx - 11, cy - 8, 6, 9, body);
+      p.rect(cx + 5, cy - 8, 6, 9, body);
+      p.ellipse(cx, cy - 16, 11, 10, body);
+      p.ellipse(cx, cy - 15, 7, 7, light);
+      p.ellipse(cx, cy - 16, 3.5, 3, core);
+      // Spiked tail sweeping behind
+      p.poly([[cx - 10, cy - 10], [cx - 23, cy - 5], [cx - 19, cy - 12]], light);
+      // Long crested dragon neck & horned head
+      p.rect(cx - 4, cy - 31, 8, 12, body);
+      p.ellipse(cx + 2, cy - 33, 8, 5, light);
+      p.poly([[cx - 3, cy - 36], [cx - 10, cy - 44], [cx + 1, cy - 37]], '#e0f2fe');
+      p.poly([[cx + 3, cy - 36], [cx + 10, cy - 44], [cx + 6, cy - 36]], '#e0f2fe');
+      // Blazing glacier breath & eyes
+      p.px(cx + 5, cy - 34, '#082f49');
+      p.px(cx + 6, cy - 34, '#ffffff');
+      p.poly([[cx + 9, cy - 32], [cx + 16, cy - 30], [cx + 12, cy - 27]], core);
+      p.outline('#082f49');
       break;
     }
   }

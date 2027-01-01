@@ -28,8 +28,12 @@ import {
   RACES,
   RACE_SKIN_COLORS,
   SAND_COST,
+  SEA_RING_WIDTH,
+  SEA_UNLOCK_COST,
   STAT_GEAR_POOL,
   SURNAMES,
+  TURTLE_AWAKEN_ESSENCE_COST,
+  TURTLE_SHELL_SLOT_COUNT,
   WATER_COST,
   formatGold,
 } from './catalog';
@@ -51,6 +55,10 @@ import {
   FloorThemeId,
   GameState,
   Gender,
+  GiantTurtle,
+  GiantTurtleSlot,
+  GiantTurtleVariant,
+  GiantTurtleZone,
   GoldTxCategory,
   HuntStats,
   LightningRollResult,
@@ -476,6 +484,239 @@ export function transferClanTreasuryToPark(
 export function toggleClanOverlay(state: GameState): boolean {
   state.showClanOverlay = !state.showClanOverlay;
   return !!state.showClanOverlay;
+}
+
+// ============================================================
+// SECRET: OUTER OCEAN RING & COLOSSAL GIANT TURTLES
+// ============================================================
+
+const TURTLE_ORBIT_MARGIN = Math.round(SEA_RING_WIDTH * 0.52); // ~5 tiles outside 0..47
+const TURTLE_NAMES: Record<GiantTurtleZone, string> = {
+  north: 'Colosso do Norte',
+  east: 'Colosso do Oriente',
+  south: 'Colosso do Sul',
+  west: 'Colosso do Poente',
+};
+
+export function getTurtleOrbitCoords(orbitProgress: number): { x: number; y: number; facing: number } {
+  const p = ((orbitProgress % 1) + 1) % 1;
+  const minC = -TURTLE_ORBIT_MARGIN;
+  const maxC = GRID_SIZE - 1 + TURTLE_ORBIT_MARGIN;
+  const sideLen = maxC - minC;
+  const total = sideLen * 4;
+  const d = p * total;
+
+  if (d < sideLen) {
+    // North edge: west -> east
+    return { x: minC + d, y: minC, facing: 1 };
+  }
+  if (d < sideLen * 2) {
+    // East edge: north -> south
+    return { x: maxC, y: minC + (d - sideLen), facing: 1 };
+  }
+  if (d < sideLen * 3) {
+    // South edge: east -> west
+    return { x: maxC - (d - sideLen * 2), y: maxC, facing: -1 };
+  }
+  // West edge: south -> north
+  return { x: minC, y: maxC - (d - sideLen * 3), facing: -1 };
+}
+
+const TURTLE_ZONE_DEFAULTS: Record<GiantTurtleZone, { variant: GiantTurtleVariant; scale: number }> = {
+  north: { variant: 'glacial', scale: 1.12 },
+  east: { variant: 'obsidian', scale: 0.94 },
+  south: { variant: 'jade', scale: 1.04 },
+  west: { variant: 'coral', scale: 0.84 },
+};
+
+export function createInitialGiantTurtles(): GiantTurtle[] {
+  const defs: Array<{ zone: GiantTurtleZone; progress: number; seed: number }> = [
+    { zone: 'north', progress: 0.12, seed: 101 },
+    { zone: 'east', progress: 0.37, seed: 202 },
+    { zone: 'south', progress: 0.62, seed: 303 },
+    { zone: 'west', progress: 0.87, seed: 404 },
+  ];
+  return defs.map((d) => {
+    const pos = getTurtleOrbitCoords(d.progress);
+    const meta = TURTLE_ZONE_DEFAULTS[d.zone];
+    return {
+      id: `turtle_${d.zone}`,
+      name: TURTLE_NAMES[d.zone],
+      zone: d.zone,
+      variant: meta.variant,
+      scale: meta.scale,
+      orbitProgress: d.progress,
+      x: pos.x,
+      y: pos.y,
+      facing: pos.facing,
+      status: 'sleeping',
+      sinkingProgress: 0,
+      glyphSeed: d.seed,
+      slots: [],
+    };
+  });
+}
+
+export function ensureGiantTurtles(state: GameState): GiantTurtle[] {
+  if (!Array.isArray(state.turtles) || state.turtles.length === 0) {
+    state.turtles = createInitialGiantTurtles();
+  } else {
+    // Keep loaded turtles aligned to the current orbit radius and backfill variant/scale
+    for (const t of state.turtles) {
+      if (t.status === 'gone') continue;
+      const pos = getTurtleOrbitCoords(t.orbitProgress);
+      t.x = pos.x;
+      t.y = pos.y;
+      t.facing = pos.facing;
+      const meta = TURTLE_ZONE_DEFAULTS[t.zone] || TURTLE_ZONE_DEFAULTS.south;
+      if (!t.variant) t.variant = meta.variant;
+      if (!t.scale) t.scale = meta.scale;
+    }
+  }
+  return state.turtles;
+}
+
+export function hasLinguisticTower(state: GameState): boolean {
+  return state.buildings.some((b) => b.defId === 'torre_linguistica' && b.isOpen);
+}
+
+export function getAwakenedTurtle(state: GameState): GiantTurtle | null {
+  return (state.turtles || []).find((t) => t.status === 'awakened') || null;
+}
+
+export function unlockOuterSea(state: GameState): { ok: boolean; reason?: string } {
+  if (!hasLinguisticTower(state)) {
+    return { ok: false, reason: '???' };
+  }
+  if (state.seaUnlocked) return { ok: true };
+  if (!canAfford(state.resources, SEA_UNLOCK_COST)) {
+    sound.error();
+    return {
+      ok: false,
+      reason: `Requer ${SEA_UNLOCK_COST.gold}o, ${SEA_UNLOCK_COST.materials}m e ${SEA_UNLOCK_COST.essence}e.`,
+    };
+  }
+  deductResources(state.resources, SEA_UNLOCK_COST);
+  recordGoldTx(state, -SEA_UNLOCK_COST.gold, 'expansion', 'Expansão: Mar Exterior');
+  state.seaUnlocked = true;
+  sound.victory();
+  addLog(state, 'build', 'O Mar Exterior em volta do mapa foi desbloqueado!');
+  recalculateParkPrestige(state);
+  return { ok: true };
+}
+
+export function awakenGiantTurtle(state: GameState, turtleId: string): { ok: boolean; reason?: string } {
+  const turtles = ensureGiantTurtles(state);
+  const target = turtles.find((t) => t.id === turtleId);
+  if (!target || target.status !== 'sleeping') {
+    return { ok: false, reason: 'Esta criatura não pode ser escolhida.' };
+  }
+  if (!hasLinguisticTower(state)) {
+    return { ok: false, reason: '???' };
+  }
+  if (!state.seaUnlocked) {
+    return { ok: false, reason: 'Desbloqueie primeiro a faixa de mar exterior.' };
+  }
+  if (getAwakenedTurtle(state)) {
+    return { ok: false, reason: 'Apenas um casco pode ser despertado.' };
+  }
+  if (state.resources.essence < TURTLE_AWAKEN_ESSENCE_COST) {
+    sound.error();
+    return {
+      ok: false,
+      reason: `Requer ${TURTLE_AWAKEN_ESSENCE_COST.toLocaleString('pt-BR')} essências.`,
+    };
+  }
+  state.resources.essence -= TURTLE_AWAKEN_ESSENCE_COST;
+  target.status = 'awakened';
+  for (const other of turtles) {
+    if (other.id !== target.id && other.status === 'sleeping') {
+      other.status = 'sinking';
+      other.sinkingProgress = 0;
+    }
+  }
+  spawnParticles(state, target.x, target.y, 'sparkle', 24, '#7dd3fc');
+  addFloat(state, target.x, target.y - 0.8, 'Despertado!', '#fde047', 80);
+  sound.unlockDungeon();
+  recalculateParkPrestige(state);
+  return { ok: true };
+}
+
+export function buildOnTurtleShell(
+  state: GameState,
+  turtleId: string,
+  slotIndex: number,
+  defId: string
+): { ok: boolean; reason?: string } {
+  if (!hasLinguisticTower(state) || !state.seaUnlocked) {
+    return { ok: false, reason: '???' };
+  }
+  const turtle = (state.turtles || []).find((t) => t.id === turtleId);
+  if (!turtle || turtle.status !== 'awakened') {
+    return { ok: false, reason: 'Casco indisponível.' };
+  }
+  if (slotIndex < 0 || slotIndex >= TURTLE_SHELL_SLOT_COUNT) {
+    return { ok: false, reason: 'Espaço inválido.' };
+  }
+  if (turtle.slots.some((s) => s.slotIndex === slotIndex)) {
+    return { ok: false, reason: 'Espaço já ocupado.' };
+  }
+  const def = BUILDINGS[defId];
+  if (!def || def.isSpecial || def.isClanBuilding || def.isBoatDock || def.id === 'torre_linguistica') {
+    return { ok: false, reason: 'Esta instalação não pode ser erguida no casco.' };
+  }
+  if (def.category === 'dungeon') {
+    const unlock = getDungeonUnlockStatus(state, defId);
+    if (!unlock.unlocked) return { ok: false, reason: `Requer: ${unlock.reqLabel}` };
+  }
+  if (def.minReputation && state.parkPrestige < def.minReputation) {
+    return { ok: false, reason: `Requer ${def.minReputation} de reputação.` };
+  }
+  const cost = getBuildingCost(def, state.difficulty);
+  if (!canAfford(state.resources, cost)) {
+    sound.error();
+    return { ok: false, reason: 'Recursos insuficientes.' };
+  }
+  deductResources(state.resources, cost);
+  if (cost.gold > 0) recordGoldTx(state, -cost.gold, 'build', `Casco: ${def.shortName}`);
+  const slot: GiantTurtleSlot = {
+    slotIndex,
+    buildingDefId: defId,
+    fee: def.defaultFee,
+    totalRevenue: 0,
+    totalVisits: 0,
+    builtAtDay: state.day,
+  };
+  turtle.slots.push(slot);
+  spawnParticles(state, turtle.x, turtle.y, 'sparkle', 14, '#7dd3fc');
+  addFloat(state, turtle.x, turtle.y - 0.5, `+${def.shortName}`, '#fde047', 56);
+  sound.build();
+  recalculateParkPrestige(state);
+  return { ok: true };
+}
+
+function updateGiantTurtles(state: GameState, dt: number) {
+  const turtles = ensureGiantTurtles(state);
+  for (const t of turtles) {
+    if (t.status === 'gone') continue;
+    if (t.status === 'sinking') {
+      t.sinkingProgress = Math.min(1, t.sinkingProgress + dt * 0.11);
+      if (Math.random() < dt * 6) {
+        spawnParticles(state, t.x + randRange(-1.2, 1.2), t.y + randRange(-0.8, 0.8), 'spirit', 1, '#93c5fd');
+      }
+      if (t.sinkingProgress >= 1) {
+        t.status = 'gone';
+      }
+      continue;
+    }
+    // Calm slow drifting around the outer ocean ring (awakened drifts slower so boats easily board it)
+    const speed = t.status === 'awakened' ? 0.0011 : 0.0022;
+    t.orbitProgress = (t.orbitProgress + dt * speed) % 1;
+    const pos = getTurtleOrbitCoords(t.orbitProgress);
+    t.x = pos.x;
+    t.y = pos.y;
+    t.facing = pos.facing;
+  }
 }
 
 export function evaluateClanLoyalty(state: GameState, v: Visitor) {
@@ -1548,6 +1789,8 @@ export function createInitialGameState(difficulty: Difficulty = 'normal'): GameS
     dailyUpkeepPaidDay: 1,
     clans: [],
     showClanOverlay: false,
+    seaUnlocked: false,
+    turtles: createInitialGiantTurtles(),
     season: 'primavera',
     weather: 'sol',
     dailyRevenueAccum: 0,
@@ -5520,18 +5763,27 @@ function finishBuildingVisit(state: GameState, v: Visitor, b: BuildingInstance) 
     }
     const waterAdj = getAdjacentWaterTile(state, b.x, b.y);
     if (waterAdj) {
+      const awakened = getAwakenedTurtle(state);
+      const goToTurtle = !!(awakened && awakened.slots.length > 0 && Math.random() < 0.72);
       v.inBoat = true;
       v.boatReturning = false;
-      v.boatTimer = randRange(18, 28);
+      v.targetTurtleId = goToTurtle ? awakened!.id : null;
+      v.boatTimer = goToTurtle ? 45 : randRange(18, 28);
       v.x = waterAdj.x;
       v.y = waterAdj.y;
       v.path = [];
       v.state = 'WANDERING';
       v.activityTimer = 0.2;
-      v.activityLabel = 'Navegando de barco';
-      v.desireLabel = 'Navegar pelas águas';
+      v.activityLabel = goToTurtle ? 'Navegando até a ilha móvel' : 'Navegando de barco';
+      v.desireLabel = goToTurtle ? 'Visitar a ilha sobre o casco' : 'Navegar pelas águas';
       v.mood = clamp(v.mood + 16, 0, 100);
-      addThought(v, 'Aluguei um barco para explorar as águas do parque!', state.day);
+      addThought(
+        v,
+        goToTurtle
+          ? 'Parti de barco para visitar o santuário sobre as ondas!'
+          : 'Aluguei um barco para explorar as águas do parque!',
+        state.day
+      );
       return;
     }
   } else if (def.category === 'shop') {
@@ -5855,6 +6107,9 @@ export function stepSimulation(state: GameState, rawDt: number) {
     }
     state.visitors = stillHere;
 
+    // Keep giant sea turtles drifting calmly even while remodeling
+    updateGiantTurtles(state, animDt * 0.5);
+
     // Keep visual feedback particles/floating texts decaying smoothly while building
     for (const ft of state.floatingTexts) {
       ft.life += animDt;
@@ -5880,6 +6135,9 @@ export function stepSimulation(state: GameState, rawDt: number) {
 
   state.timeElapsed += dt;
   state.dayProgress += dt / DAY_DURATION_SEC;
+
+  // Update colossal sea turtles in the outer ocean ring
+  updateGiantTurtles(state, dt);
 
   // Update wild animals (agility, hiding, aging renown)
   updateWildAnimals(state, dt);
@@ -6337,8 +6595,80 @@ export function stepSimulation(state: GameState, rawDt: number) {
       continue;
     }
 
+    // Visiting a building on top of the awakened giant turtle's shell!
+    if (v.onTurtleId) {
+      const turtle = (state.turtles || []).find((tt) => tt.id === v.onTurtleId && tt.status === 'awakened');
+      if (!turtle) {
+        v.onTurtleId = null;
+        v.inBoat = true;
+        v.boatReturning = true;
+        continue;
+      }
+      v.x = turtle.x;
+      v.y = turtle.y;
+      v.turtleVisitTimer = (v.turtleVisitTimer ?? 4) - dt;
+      if (v.turtleVisitTimer <= 0) {
+        const slot = turtle.slots.find((s) => s.slotIndex === v.turtleSlotIndex) || turtle.slots[0];
+        if (slot) {
+          const sDef = BUILDINGS[slot.buildingDefId];
+          if (sDef && v.gold >= slot.fee) {
+            v.gold -= slot.fee;
+            slot.totalRevenue += slot.fee;
+            slot.totalVisits += 1;
+            state.resources.gold += slot.fee;
+            state.totalRevenue += slot.fee;
+            if (slot.fee > 0) recordGoldTx(state, slot.fee, 'fee', `Ilha Móvel: ${sDef.shortName}`);
+            v.mood = clamp(v.mood + 22, 0, 100);
+            v.energy = clamp(v.energy + 25, 0, 100);
+            v.xp += 35;
+            v.hp = v.maxHp;
+            levelUpIfReady(state, v);
+          }
+        }
+        v.onTurtleId = null;
+        v.turtleSlotIndex = null;
+        v.targetTurtleId = null;
+        v.inBoat = true;
+        v.boatReturning = true;
+        v.boatTimer = 45;
+        v.path = [];
+        v.activityLabel = 'Voltando de barco ao porto';
+      }
+      continue;
+    }
+
     // Sailing in a rented boat! Must return to a harbor/boat dock (cais_barcos) to disembark.
     if (v.inBoat) {
+      // Sailing out to board the awakened giant turtle island!
+      if (v.targetTurtleId && !v.boatReturning) {
+        const turtle = (state.turtles || []).find((tt) => tt.id === v.targetTurtleId && tt.status === 'awakened');
+        if (!turtle || turtle.slots.length === 0) {
+          v.targetTurtleId = null;
+          v.boatReturning = true;
+        } else {
+          const dx = turtle.x - v.x;
+          const dy = turtle.y - v.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 3.6) {
+            const slot = pick(turtle.slots);
+            v.inBoat = false;
+            v.onTurtleId = turtle.id;
+            v.turtleSlotIndex = slot.slotIndex;
+            v.turtleVisitTimer = 5.5;
+            v.x = turtle.x;
+            v.y = turtle.y;
+            v.path = [];
+            v.activityLabel = `Na ilha: ${BUILDINGS[slot.buildingDefId]?.shortName || ''}`;
+            continue;
+          }
+          const boatSpd = 3.1;
+          v.facing = dx >= 0 ? 1 : -1;
+          v.x += (dx / dist) * boatSpd * dt;
+          v.y += (dy / dist) * boatSpd * dt;
+          continue;
+        }
+      }
+
       v.boatTimer = (v.boatTimer ?? 15) - dt;
       // Check skirmish with aquatic monsters!
       const aqua = state.monsters.find(
@@ -6368,6 +6698,18 @@ export function stepSimulation(state: GameState, rawDt: number) {
           v.activityTimer = 0.8;
           v.activityLabel = 'Desembarcou do barco';
           continue;
+        }
+        // If outside the inner 0..47 grid (returning from the outer sea), sail smoothly straight toward the dock water tile first!
+        if (v.x < 0 || v.x > GRID_SIZE - 1 || v.y < 0 || v.y > GRID_SIZE - 1) {
+          const dx = dockInfo.waterTile.x - v.x;
+          const dy = dockInfo.waterTile.y - v.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 0.6) {
+            v.facing = dx >= 0 ? 1 : -1;
+            v.x += (dx / dist) * 3.1 * dt;
+            v.y += (dy / dist) * 3.1 * dt;
+            continue;
+          }
         }
         if (Math.hypot(dockInfo.waterTile.x - v.x, dockInfo.waterTile.y - v.y) < 0.78) {
           const land = getAdjacentWalkable(state, dockInfo.dock.x, dockInfo.dock.y);
@@ -7352,6 +7694,20 @@ function hydrateLoadedState(parsed: GameState): GameState | null {
   if (!parsed.eventQueue) parsed.eventQueue = [];
   if (!Array.isArray(parsed.clans)) parsed.clans = [];
   if (parsed.showClanOverlay === undefined) parsed.showClanOverlay = false;
+  if (parsed.seaUnlocked === undefined) parsed.seaUnlocked = false;
+  if (!Array.isArray(parsed.turtles) || parsed.turtles.length === 0) {
+    parsed.turtles = createInitialGiantTurtles();
+  } else if (
+    !hasLinguisticTower(parsed) &&
+    parsed.turtles.every((tt) => !Array.isArray(tt.slots) || tt.slots.length === 0)
+  ) {
+    // Enforce discovery order on saves where the sea/turtles were unlocked without the tower
+    parsed.seaUnlocked = false;
+    for (const tt of parsed.turtles) {
+      tt.status = 'sleeping';
+      tt.sinkingProgress = 0;
+    }
+  }
   if (!parsed.parkRules) parsed.parkRules = getDefaultParkRules();
   if (!parsed.huntStats) parsed.huntStats = getDefaultHuntStats();
   if (parsed.bankruptDays === undefined) parsed.bankruptDays = 0;

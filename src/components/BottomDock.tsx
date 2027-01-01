@@ -125,6 +125,10 @@ export const BottomDock: React.FC<BottomDockProps> = ({
     'colosso_areia',
     'leviata',
     'behemoth',
+    'lobo_tundra',
+    'yeti_ancestral',
+    'golem_geada',
+    'dragao_glacial',
   ];
 
   return (
