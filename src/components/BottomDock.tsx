@@ -28,6 +28,7 @@ import {
   MONSTER_DEFS,
   PATH_COST,
   PATH_THEME_DEFS,
+  PATH_THEME_MAP,
   WATER_COST,
   formatGold,
 } from '../game/catalog';
@@ -48,7 +49,7 @@ import {
   PathThemeId,
   ToolMode,
 } from '../game/types';
-import { BuildingSpriteThumb, MonsterSpriteThumb } from './SpriteThumb';
+import { BuildingSpriteThumb, MonsterSpriteThumb, TerrainSpriteThumb } from './SpriteThumb';
 
 export type DockCategory = BuildingCategory | 'monster' | 'floor' | 'path';
 
@@ -452,16 +453,17 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                 >
                   <div className="flex items-center gap-2">
                     <div
-                      className="w-9 h-9 shrink-0 border-2 shadow-inner"
-                      style={{
-                        backgroundColor: p.swatch,
-                        borderColor: p.accent,
-                        backgroundImage: `repeating-linear-gradient(45deg, ${p.accent}35 0 4px, transparent 4px 8px)`,
-                      }}
-                    />
+                      className="w-10 h-10 shrink-0 border flex items-center justify-center bg-[#1e1710]"
+                      style={{ borderColor: p.accent }}
+                    >
+                      <TerrainSpriteThumb
+                        kind={p.id === 'stone' ? 'path' : `path_${p.id}`}
+                        size={38}
+                      />
+                    </div>
                     <div className="min-w-0">
                       <div className="font-semibold text-xs text-[#f6e8c8] truncate">{p.name}</div>
-                      <div className="text-[10px] text-[#c7b79b]">Liga ao portão</div>
+                      <div className="text-[10px] text-[#c7b79b] truncate">{p.subtitle || 'Liga ao portão'}</div>
                     </div>
                   </div>
                   <div className="mt-1.5 pt-1 border-t border-amber-500/15 text-[10.5px] font-mono-num flex items-center justify-between gap-1">
@@ -540,16 +542,18 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                 >
                   <div className="flex items-center gap-2">
                     <div
-                      className="w-9 h-9 shrink-0 border-2 shadow-inner"
-                      style={{
-                        backgroundColor: f.swatch,
-                        borderColor: f.accent,
-                        backgroundImage: `linear-gradient(135deg, ${f.accent}44 0%, transparent 55%, rgba(0,0,0,0.22) 100%)`,
-                      }}
-                    />
+                      className="w-10 h-10 shrink-0 border flex items-center justify-center bg-[#1e1710]"
+                      style={{ borderColor: f.accent }}
+                    >
+                      <TerrainSpriteThumb kind={`${f.id}_0`} size={38} />
+                    </div>
                     <div className="min-w-0">
                       <div className="font-semibold text-xs text-[#f6e8c8] truncate">{f.name}</div>
-                      <div className="text-[10px] text-[#c7b79b]">Aceita obras</div>
+                      <div className="text-[9.5px] text-[#c7b79b] truncate">
+                        {f.matchingPathId && PATH_THEME_MAP[f.matchingPathId]
+                          ? `Par: ${PATH_THEME_MAP[f.matchingPathId].name}`
+                          : 'Aceita obras'}
+                      </div>
                     </div>
                   </div>
                   <div className="mt-1.5 pt-1 border-t border-amber-500/15 text-[10.5px] font-mono-num flex items-center justify-between">

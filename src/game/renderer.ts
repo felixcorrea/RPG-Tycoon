@@ -1,6 +1,7 @@
 import {
   BUILDINGS,
   FLOOR_THEME_MAP,
+  GATE_THEME_MAP,
   GRID_SIZE,
   MONSTER_DEFS,
   PATH_THEME_MAP,
@@ -398,7 +399,43 @@ function drawBuildingAnimatedOverlay(
   const def = BUILDINGS[b.defId];
   const frame = Math.floor(t * 7);
 
-  if (b.defId === 'fogueira') {
+  if (b.defId === 'portao_real') {
+    const th = GATE_THEME_MAP[b.gateTheme || 'royal'] || GATE_THEME_MAP.royal;
+    const style = b.gateStyle || 'castle';
+    const flicker = (frame % 2) * 2;
+    if (style === 'triumph') {
+      // Twin pedestal braziers + glowing crown orb
+      ctx.fillStyle = th.torch;
+      ctx.fillRect(Math.round(sx - 50), Math.round(sy - 26 - flicker), 6, 6 + flicker);
+      ctx.fillRect(Math.round(sx + 44), Math.round(sy - 26 - flicker), 6, 6 + flicker);
+      ctx.fillStyle = th.torchCore;
+      ctx.fillRect(Math.round(sx - 48), Math.round(sy - 24), 2, 4);
+      ctx.fillRect(Math.round(sx + 46), Math.round(sy - 24), 2, 4);
+      if (Math.floor(t * 4) % 2 === 0) {
+        ctx.fillStyle = th.fxColor;
+        ctx.fillRect(Math.round(sx - 2), Math.round(sy - 102), 4, 4);
+      }
+    } else {
+      // Grand flanking archway torches
+      const ty = style === 'citadel' ? sy - 16 : sy - 18;
+      ctx.fillStyle = th.torch;
+      ctx.fillRect(Math.round(sx - 20), Math.round(ty - flicker), 4, 6 + flicker);
+      ctx.fillRect(Math.round(sx + 16), Math.round(ty - flicker), 4, 6 + flicker);
+      ctx.fillStyle = th.torchCore;
+      ctx.fillRect(Math.round(sx - 19), Math.round(ty + 1), 2, 3);
+      ctx.fillRect(Math.round(sx + 17), Math.round(ty + 1), 2, 3);
+      if (style === 'citadel' && Math.floor(t * 3) % 2 === 0) {
+        ctx.fillStyle = th.torchCore;
+        ctx.fillRect(Math.round(sx - 2), Math.round(sy - 60), 4, 4);
+      }
+    }
+    if (b.gateTheme === 'mystic' || b.gateTheme === 'glacial') {
+      const bob = Math.round(Math.sin(t * 2.8) * 3);
+      ctx.fillStyle = th.fxColor;
+      ctx.fillRect(Math.round(sx - 34), Math.round(sy - 72 + bob), 3, 3);
+      ctx.fillRect(Math.round(sx + 31), Math.round(sy - 72 - bob), 3, 3);
+    }
+  } else if (b.defId === 'fogueira') {
     // Crackling chunky pixel campfire flame!
     const flicker = (frame % 3) * 2;
     ctx.fillStyle = '#ff6d1f';
@@ -1831,7 +1868,8 @@ export function renderWorld(
         tile.terrain === 'swamp' ||
         tile.terrain === 'dirt' ||
         tile.terrain === 'ash' ||
-        tile.terrain === 'mystic'
+        tile.terrain === 'mystic' ||
+        tile.terrain === 'jungle'
       ) {
         const variantSuffix =
           tile.terrain === 'sand'
@@ -1844,6 +1882,8 @@ export function renderWorld(
             ? 'pebble'
             : tile.terrain === 'ash'
             ? 'ember'
+            : tile.terrain === 'jungle'
+            ? 'fern'
             : 'crystal';
         if (!tile.unlocked) {
           kind = `${tile.terrain}_locked`;
@@ -2277,12 +2317,16 @@ export function renderWorld(
           const tileLocked = !state.tiles[b.y]?.[b.x]?.unlocked;
           drawConnectedBuracoTile(ctx, state, b.x, b.y, sx, sy, rot, tileLocked);
         } else {
-          // Soft pixel shadow oval (only for standing structures/trees, not ground pits!)
+          // Soft pixel shadow oval (wider for the monumental entrance gate!)
           ctx.fillStyle = 'rgba(18, 22, 12, 0.30)';
           ctx.beginPath();
-          ctx.ellipse(sx + 2, sy + 4, 24, 11, 0, 0, Math.PI * 2);
+          if (b.defId === 'portao_real') {
+            ctx.ellipse(sx + 2, sy + 5, 48, 18, 0, 0, Math.PI * 2);
+          } else {
+            ctx.ellipse(sx + 2, sy + 4, 24, 11, 0, 0, Math.PI * 2);
+          }
           ctx.fill();
-          drawSprite(ctx, getBuildingSprite(b.defId, b.mergeTier || 1), sx, sy, PIXEL_SCALE);
+          drawSprite(ctx, getBuildingSprite(b.defId, b.mergeTier || 1, b.gateTheme, b.gateStyle), sx, sy, PIXEL_SCALE);
         }
         if ((b.mergeTier || 1) >= 2 && def?.category !== 'decor') {
           const mt = Math.min(4, b.mergeTier || 1);
@@ -2623,7 +2667,7 @@ export function pickEntityAtScreen(
   for (const b of state.buildings) {
     const def = BUILDINGS[b.defId];
     if (!def) continue;
-    const sp = getBuildingSprite(b.defId, b.mergeTier || 1);
+    const sp = getBuildingSprite(b.defId, b.mergeTier || 1, b.gateTheme, b.gateStyle);
     const { sx, sy } = gridToIso(b.x, b.y, rot);
     const left = sx - sp.anchorX * PIXEL_SCALE;
     const right = left + sp.w * PIXEL_SCALE;

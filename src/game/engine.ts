@@ -54,6 +54,8 @@ import {
   FactionId,
   FloorThemeId,
   GameState,
+  GateArchStyle,
+  GateThemeId,
   Gender,
   GiantTurtle,
   GiantTurtleSlot,
@@ -850,6 +852,24 @@ export function setBuildingBannerColor(state: GameState, buildingId: string, col
   const b = state.buildings.find((x) => x.id === buildingId);
   if (!b) return false;
   b.bannerColor = color || undefined;
+  return true;
+}
+
+export function setGateTheme(state: GameState, buildingId: string, theme: GateThemeId): boolean {
+  const b = state.buildings.find((x) => x.id === buildingId && x.defId === 'portao_real');
+  if (!b) return false;
+  b.gateTheme = theme;
+  spawnParticles(state, b.x, b.y - 0.5, 'sparkle', 14, '#ffe082');
+  sound.build();
+  return true;
+}
+
+export function setGateStyle(state: GameState, buildingId: string, style: GateArchStyle): boolean {
+  const b = state.buildings.find((x) => x.id === buildingId && x.defId === 'portao_real');
+  if (!b) return false;
+  b.gateStyle = style;
+  spawnParticles(state, b.x, b.y - 0.5, 'sparkle', 14, '#ffe082');
+  sound.build();
   return true;
 }
 

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import { getBuildingSprite, getHeroSprite, getMonsterSprite } from '../game/pixelSprites';
-import { AdventurerClass, MonsterKind, Race } from '../game/types';
+import { getBuildingSprite, getHeroSprite, getMonsterSprite, getTerrainSprite } from '../game/pixelSprites';
+import { AdventurerClass, GateArchStyle, GateThemeId, MonsterKind, Race } from '../game/types';
 
 interface BuildingThumbProps {
   defId: string;
@@ -8,6 +8,8 @@ interface BuildingThumbProps {
   className?: string;
   bannerColor?: string;
   mergeTier?: number;
+  gateTheme?: GateThemeId;
+  gateStyle?: GateArchStyle;
 }
 
 export const BuildingSpriteThumb: React.FC<BuildingThumbProps> = ({
@@ -16,6 +18,8 @@ export const BuildingSpriteThumb: React.FC<BuildingThumbProps> = ({
   className = '',
   bannerColor,
   mergeTier = 1,
+  gateTheme,
+  gateStyle,
 }) => {
   const ref = useRef<HTMLCanvasElement | null>(null);
 
@@ -24,7 +28,7 @@ export const BuildingSpriteThumb: React.FC<BuildingThumbProps> = ({
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const sp = getBuildingSprite(defId, mergeTier);
+    const sp = getBuildingSprite(defId, mergeTier, gateTheme, gateStyle);
     canvas.width = size;
     canvas.height = size;
     ctx.clearRect(0, 0, size, size);
@@ -44,7 +48,47 @@ export const BuildingSpriteThumb: React.FC<BuildingThumbProps> = ({
       ctx.lineWidth = 1;
       ctx.strokeRect(9, 6, Math.round(size * 0.18), Math.round(size * 0.11));
     }
-  }, [defId, size, bannerColor, mergeTier]);
+  }, [defId, size, bannerColor, mergeTier, gateTheme, gateStyle]);
+
+  return (
+    <canvas
+      ref={ref}
+      style={{ width: size, height: size, imageRendering: 'pixelated' }}
+      className={`shrink-0 ${className}`}
+    />
+  );
+};
+
+interface TerrainThumbProps {
+  kind: string;
+  size?: number;
+  className?: string;
+}
+
+export const TerrainSpriteThumb: React.FC<TerrainThumbProps> = ({
+  kind,
+  size = 40,
+  className = '',
+}) => {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const sp = getTerrainSprite(kind);
+    canvas.width = size;
+    canvas.height = size;
+    ctx.clearRect(0, 0, size, size);
+    ctx.imageSmoothingEnabled = false;
+    const scale = Math.min((size - 2) / sp.w, (size - 2) / sp.h);
+    const dw = Math.round(sp.w * scale);
+    const dh = Math.round(sp.h * scale);
+    const dx = Math.round((size - dw) / 2);
+    const dy = Math.round((size - dh) / 2);
+    ctx.drawImage(sp.canvas, dx, dy, dw, dh);
+  }, [kind, size]);
 
   return (
     <canvas

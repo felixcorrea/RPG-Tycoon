@@ -1,4 +1,5 @@
-import { AdventurerClass, MonsterKind, Race } from './types';
+import { GATE_THEME_MAP } from './catalog';
+import { AdventurerClass, GateArchStyle, GateThemeId, MonsterKind, Race } from './types';
 
 export interface PixelSprite {
   canvas: HTMLCanvasElement;
@@ -390,6 +391,174 @@ export function getTerrainSprite(kind: string): PixelSprite {
     p.px(cx - 2, cy - 2, '#78a350');
     p.px(cx + 5, cy - 1, '#85b359');
     p.px(cx - 5, cy + 2, '#699145');
+  } else if (kind === 'path_grass_trail') {
+    // Soft green clover meadow border with warm sunlit stepping stones
+    p.isoDiamond(cx, cy, 17, 8.5, '#5b8f3e');
+    p.isoDiamond(cx, cy, 13, 6.5, '#b8a06e');
+    const stepStones: Array<[number, number, number, number, string]> = [
+      [-6, -2, 4, 2, '#d9c89a'],
+      [0, -3, 5, 3, '#e3d4a8'],
+      [5, -1, 4, 2, '#cfbd8f'],
+      [-8, 1, 4, 2, '#cbb889'],
+      [-2, 1, 5, 2, '#e6d8ae'],
+      [4, 2, 4, 2, '#d6c496'],
+    ];
+    for (const [sx, sy, sw, sh, col] of stepStones) {
+      p.rect(cx + sx, cy + sy, sw, sh, col);
+      p.px(cx + sx, cy + sy, '#f5ebd0');
+    }
+    // Clover edging & tiny daisies
+    p.px(cx - 12, cy + 0, '#78ba52');
+    p.px(cx + 11, cy - 1, '#78ba52');
+    p.px(cx - 4, cy + 5, '#fff09e');
+    p.px(cx + 5, cy - 4, '#fff7cc');
+    p.px(cx - 9, cy - 3, '#4c7d32');
+    p.px(cx + 8, cy + 4, '#4c7d32');
+  } else if (kind === 'path_jungle') {
+    // Lush rainforest path: deep emerald ferns, twisted roots & mossy sandstone slabs
+    p.isoDiamond(cx, cy, 17, 8.5, '#2b5e35');
+    p.isoDiamond(cx, cy, 14, 7, '#4d4a31');
+    const jungleSlabs: Array<[number, number, number, number, string]> = [
+      [-6, -3, 5, 3, '#8f8c68'],
+      [1, -3, 5, 3, '#9e9a73'],
+      [-8, 1, 4, 2, '#7d7a59'],
+      [-2, 0, 6, 3, '#a8a47c'],
+      [5, 0, 5, 3, '#8a8762'],
+      [-3, 3, 5, 2, '#737050'],
+      [3, 3, 4, 2, '#96926c'],
+    ];
+    for (const [sx, sy, sw, sh, col] of jungleSlabs) {
+      p.rect(cx + sx, cy + sy, sw, sh, col);
+      p.rect(cx + sx, cy + sy + sh, sw, 1, '#363b22');
+      p.px(cx + sx, cy + sy, '#c2be95');
+    }
+    // Tropical vines & curled emerald ferns around edges
+    p.line(cx - 13, cy + 0, cx - 8, cy - 3, '#46a856');
+    p.line(cx + 8, cy + 3, cx + 13, cy + 0, '#46a856');
+    p.px(cx - 10, cy + 3, '#7be082');
+    p.px(cx + 9, cy - 3, '#7be082');
+    p.px(cx + 0, cy - 5, '#58c769');
+    p.px(cx - 1, cy + 5, '#358c44');
+    p.px(cx + 4, cy + 1, '#6ed477');
+    p.px(cx - 5, cy - 1, '#267034');
+    // Tiny hibiscus fleck
+    p.px(cx + 11, cy - 2, '#ff8f70');
+  } else if (kind === 'path_sand') {
+    // Sun-baked sandstone promenade drifted with golden sand ripples
+    p.isoDiamond(cx, cy, 17, 8.5, '#d9b56c');
+    const sandSlabs: Array<[number, number, number, number, string]> = [
+      [-6, -3, 5, 3, '#e8cb8e'],
+      [0, -4, 5, 3, '#f0d79e'],
+      [6, -2, 4, 3, '#dec080'],
+      [-8, 0, 5, 3, '#e0c284'],
+      [-2, 0, 6, 3, '#f5dea8'],
+      [5, 1, 5, 3, '#e6c88a'],
+      [-4, 3, 5, 2, '#cfa963'],
+      [2, 3, 4, 2, '#ebd094'],
+    ];
+    for (const [sx, sy, sw, sh, col] of sandSlabs) {
+      p.rect(cx + sx, cy + sy, sw, sh, col);
+      p.rect(cx + sx, cy + sy + sh, sw, 1, '#a88342');
+      p.px(cx + sx, cy + sy, '#fff2c9');
+    }
+    // Turquoise oasis corner inlays & drifted sand rim
+    p.px(cx - 12, cy + 0, '#42b8b2');
+    p.px(cx + 12, cy + 0, '#42b8b2');
+    p.px(cx, cy - 6, '#fff2c9');
+    p.px(cx, cy + 6, '#bd964f');
+  } else if (kind === 'path_ice') {
+    // Frosted glacial crystal ice bricks rimmed with snow
+    p.isoDiamond(cx, cy, 17, 8.5, '#d6eefc');
+    const iceBlocks: Array<[number, number, number, number, string]> = [
+      [-6, -3, 5, 3, '#8fd2eb'],
+      [0, -4, 5, 3, '#a8e1f5'],
+      [6, -2, 4, 3, '#7fc5e0'],
+      [-8, 0, 5, 3, '#97d8f0'],
+      [-2, 0, 6, 3, '#b8ebfc'],
+      [5, 1, 5, 3, '#88cde6'],
+      [-4, 3, 5, 2, '#70b8d4'],
+      [2, 3, 4, 2, '#a3ddf2'],
+    ];
+    for (const [sx, sy, sw, sh, col] of iceBlocks) {
+      p.rect(cx + sx, cy + sy, sw, sh, col);
+      p.rect(cx + sx, cy + sy + sh, sw, 1, '#4c8fb0');
+      p.px(cx + sx, cy + sy, '#ffffff');
+    }
+    // Diagonal ice sheen lines & frost glint
+    p.line(cx - 3, cy + 1, cx + 1, cy - 2, '#e8fbff');
+    p.line(cx + 6, cy + 2, cx + 8, cy + 0, '#ffffff');
+    p.px(cx - 11, cy - 1, '#ffffff');
+    p.px(cx + 11, cy + 1, '#ffffff');
+    p.px(cx - 1, cy - 5, '#7de5ff');
+  } else if (kind === 'path_swamp') {
+    // Half-sunken dark-timber bog boardwalk with murky moss & reeds
+    p.isoDiamond(cx, cy, 17, 8.5, '#3b4a30');
+    p.isoDiamond(cx, cy, 14, 7, '#594f3c');
+    for (let i = -9; i <= 9; i += 3) {
+      p.line(cx + i, cy - 5, cx + i - 3, cy + 4, '#2e291e');
+      p.px(cx + i - 1, cy - 2, '#75684f');
+    }
+    // Damp moss patches & glowing swamp spore dots
+    p.rect(cx - 8, cy + 1, 3, 2, '#5a7842');
+    p.rect(cx + 5, cy - 3, 3, 2, '#52703b');
+    p.px(cx - 12, cy + 0, '#2d4d45');
+    p.px(cx + 11, cy + 1, '#2d4d45');
+    p.px(cx - 5, cy + 3, '#a4e36f');
+    p.px(cx + 6, cy - 2, '#99db65');
+    p.px(cx + 1, cy + 4, '#394f29');
+  } else if (kind === 'path_ash') {
+    // Cracked charcoal basalt plates with glowing molten magma seams
+    p.isoDiamond(cx, cy, 17, 8.5, '#2b2429');
+    const ashPlates: Array<[number, number, number, number, string]> = [
+      [-6, -3, 5, 3, '#47404a'],
+      [0, -4, 5, 3, '#524954'],
+      [6, -2, 4, 3, '#3f3842'],
+      [-8, 0, 5, 3, '#443d47'],
+      [-2, 0, 6, 3, '#544c57'],
+      [5, 1, 5, 3, '#423a45'],
+      [-4, 3, 5, 2, '#38313b'],
+      [2, 3, 4, 2, '#4c444f'],
+    ];
+    for (const [sx, sy, sw, sh, col] of ashPlates) {
+      p.rect(cx + sx, cy + sy, sw, sh, col);
+      p.rect(cx + sx, cy + sy + sh, sw, 1, '#1d181c');
+      p.px(cx + sx, cy + sy, '#6e6473');
+    }
+    // Molten ember veins glowing between basalt stones
+    p.px(cx - 1, cy - 1, '#ff6d1f');
+    p.px(cx + 0, cy - 1, '#ffd05c');
+    p.px(cx + 4, cy + 1, '#e8501c');
+    p.px(cx - 5, cy + 2, '#ff7b29');
+    p.px(cx - 11, cy + 0, '#c43b14');
+    p.px(cx + 11, cy - 1, '#ff9d3b');
+  } else if (kind === 'path_mystic') {
+    // Arcane violet-slate paving inlaid with luminous cyan/gold runes
+    p.isoDiamond(cx, cy, 17, 8.5, '#3b3263');
+    const runeSlabs: Array<[number, number, number, number, string]> = [
+      [-6, -3, 5, 3, '#63569e'],
+      [0, -4, 5, 3, '#7264b0'],
+      [6, -2, 4, 3, '#594c91'],
+      [-8, 0, 5, 3, '#5d5099'],
+      [-2, 0, 6, 3, '#796ab8'],
+      [5, 1, 5, 3, '#61549c'],
+      [-4, 3, 5, 2, '#514685'],
+      [2, 3, 4, 2, '#6d5fab'],
+    ];
+    for (const [sx, sy, sw, sh, col] of runeSlabs) {
+      p.rect(cx + sx, cy + sy, sw, sh, col);
+      p.rect(cx + sx, cy + sy + sh, sw, 1, '#2c244d');
+      p.px(cx + sx, cy + sy, '#a99cff');
+    }
+    // Glowing cyan rune diamond center & gold starlight corner pips
+    p.px(cx, cy - 1, '#82f5ff');
+    p.px(cx - 1, cy + 0, '#82f5ff');
+    p.px(cx + 1, cy + 0, '#82f5ff');
+    p.px(cx, cy + 1, '#82f5ff');
+    p.px(cx, cy + 0, '#ffffff');
+    p.px(cx - 12, cy + 0, '#ffd86b');
+    p.px(cx + 12, cy + 0, '#ffd86b');
+    p.px(cx, cy - 6, '#e6b8ff');
+    p.px(cx, cy + 6, '#e6b8ff');
   } else if (kind === 'bridge') {
     p.isoDiamond(cx, cy, 17, 8.5, '#3b7c9e');
     // Wooden plank deck
@@ -534,6 +703,32 @@ export function getTerrainSprite(kind: string): PixelSprite {
       p.px(cx + 2, cy - 2, '#c8b8ff');
       p.px(cx - 6, cy + 2, '#7ce0d6');
     }
+  } else if (kind.startsWith('jungle_')) {
+    const isLocked = kind === 'jungle_locked';
+    const isFern = kind === 'jungle_fern';
+    const shade = kind.endsWith('1') ? 1 : 0;
+    const base = isLocked ? '#1e3824' : shade ? '#2b6637' : '#32733f';
+    const hi = isLocked ? '#2a4d32' : '#58b865';
+    const lo = isLocked ? '#142618' : '#1f4a28';
+    p.isoDiamond(cx, cy, 17, 8.5, base);
+    for (let i = 0; i < 16; i++) {
+      const dx = Math.round(((i * 9 + shade * 5) % 24) - 12);
+      const dy = Math.round(((i * 7 + shade * 3) % 10) - 5);
+      if (Math.abs(dx) / 15 + Math.abs(dy) / 7.5 < 0.9) {
+        p.px(cx + dx, cy + dy, i % 3 === 0 ? hi : lo);
+      }
+    }
+    if (isFern && !isLocked) {
+      // Broad tropical fern fronds & vibrant blossom
+      p.line(cx - 6, cy + 1, cx - 2, cy - 2, '#6ed477');
+      p.line(cx - 4, cy + 2, cx - 1, cy - 1, '#46a856');
+      p.line(cx + 2, cy + 2, cx + 6, cy - 1, '#6ed477');
+      p.px(cx + 4, cy - 2, '#ff8f70');
+      p.px(cx + 5, cy - 2, '#ffd166');
+    } else if (!isLocked) {
+      p.px(cx - 5, cy + 1, '#7ce082');
+      p.px(cx + 6, cy - 2, '#4ea859');
+    }
   }
 
   const sprite = p.toSprite(cx, cy);
@@ -546,9 +741,253 @@ export function getTerrainSprite(kind: string): PixelSprite {
 // =========================================================================
 const buildingCache = new Map<string, PixelSprite>();
 
-export function getBuildingSprite(defId: string, mergeTier = 1): PixelSprite {
+function drawGrandGateSprite(themeId: GateThemeId = 'royal', styleId: GateArchStyle = 'castle'): PixelSprite {
+  const th = GATE_THEME_MAP[themeId] || GATE_THEME_MAP.royal;
+  const p = new PixelPainter(72, 66);
+  const cx = 36;
+  const cy = 53;
+
+  // Ground stone forecourt pad
+  p.isoDiamond(cx, cy + 1, 30, 12, th.stoneDark, th.stoneShade);
+  p.isoDiamond(cx, cy, 27, 10, th.stoneMid);
+  // Central road threshold tiles
+  p.rect(cx - 10, cy - 1, 20, 4, th.stoneLight);
+  p.line(cx - 10, cy + 3, cx + 10, cy + 3, th.stoneShade);
+
+  if (styleId === 'castle') {
+    // === STYLE: FORTALEZA — Massive twin gatehouse towers + high battlemented bridge ===
+    // Outer wing buttresses
+    p.isoBox(cx - 23, cy + 1, 6, 4, 15, th.stoneLight, th.stoneMid, th.stoneDark, th.stoneDark, th.stoneShade, true);
+    p.isoBox(cx + 23, cy + 1, 6, 4, 15, th.stoneLight, th.stoneMid, th.stoneDark, th.stoneDark, th.stoneShade, true);
+    // Flanking wing crenellations
+    for (let dx = -26; dx <= -20; dx += 3) p.rect(cx + dx, cy - 16, 2, 2, th.stoneLight);
+    for (let dx = 19; dx <= 25; dx += 3) p.rect(cx + dx, cy - 16, 2, 2, th.stoneLight);
+
+    // Grand twin corner towers
+    p.isoBox(cx - 16, cy + 2, 8, 5, 31, th.stoneLight, th.stoneMid, th.stoneDark, th.stoneDark, th.stoneShade, true);
+    p.isoBox(cx + 16, cy + 2, 8, 5, 31, th.stoneLight, th.stoneMid, th.stoneDark, th.stoneDark, th.stoneShade, true);
+    // Tower trim bands
+    p.rect(cx - 23, cy - 12, 14, 2, th.trimGold);
+    p.rect(cx + 9, cy - 12, 14, 2, th.trimGold);
+    // Narrow arrow slits
+    p.rect(cx - 17, cy - 22, 2, 6, th.archDark);
+    p.rect(cx + 15, cy - 22, 2, 6, th.archDark);
+    p.rect(cx - 17, cy - 7, 2, 5, th.archDark);
+    p.rect(cx + 15, cy - 7, 2, 5, th.archDark);
+
+    // Center fortified bridge wall & upper gallery
+    p.isoBox(cx, cy - 14, 12, 4, 12, th.stoneLight, th.stoneMid, th.stoneDark, th.stoneDark, th.stoneShade, true);
+    for (let x = -11; x <= 10; x += 3) p.rect(cx + x, cy - 28, 2, 3, th.stoneLight);
+    p.rect(cx - 11, cy - 20, 22, 2, th.trimGold);
+
+    // Tall conical / gabled twin tower roofs
+    p.isoGable(cx - 16, cy - 29, 9.5, 5, 16, th.roofMid, th.roofDark, th.roofLight, th.roofDeep, th.trimGold);
+    p.isoGable(cx + 16, cy - 29, 9.5, 5, 16, th.roofMid, th.roofDark, th.roofLight, th.roofDeep, th.trimGold);
+    // Spire finials
+    p.rect(cx - 17, cy - 48, 2, 4, th.trimGold);
+    p.rect(cx + 15, cy - 48, 2, 4, th.trimGold);
+    p.px(cx - 16, cy - 49, th.torchCore);
+    p.px(cx + 16, cy - 49, th.torchCore);
+
+    // Grand recessed arched portcullis
+    p.rect(cx - 8, cy - 12, 16, 14, th.archDark);
+    p.rect(cx - 6, cy - 14, 12, 3, th.archDark);
+    // Stone arch voussoirs
+    p.rect(cx - 9, cy - 13, 1, 15, th.stoneLight);
+    p.rect(cx + 8, cy - 13, 1, 15, th.stoneLight);
+    p.rect(cx - 7, cy - 15, 14, 2, th.trimGold);
+    // Heavy iron portcullis grid
+    for (let gx = -6; gx <= 6; gx += 3) p.line(cx + gx, cy - 12, cx + gx, cy + 1, th.bars);
+    p.line(cx - 7, cy - 8, cx + 7, cy - 8, th.bars);
+    p.line(cx - 7, cy - 4, cx + 7, cy - 4, th.bars);
+
+    // Long royal banners hanging on both towers
+    p.rect(cx - 19, cy - 24, 5, 12, th.banner);
+    p.rect(cx - 18, cy - 23, 3, 2, th.bannerAccent);
+    p.px(cx - 17, cy - 19, th.bannerAccent);
+    p.rect(cx + 14, cy - 24, 5, 12, th.banner);
+    p.rect(cx + 15, cy - 23, 3, 2, th.bannerAccent);
+    p.px(cx + 16, cy - 19, th.bannerAccent);
+    // Center royal crest shield
+    p.rect(cx - 3, cy - 25, 6, 6, th.banner);
+    p.rect(cx - 2, cy - 24, 4, 4, th.bannerAccent);
+    p.px(cx, cy - 22, th.roofMid);
+
+    // Twin flaming sconces flanking the archway
+    p.rect(cx - 10, cy - 6, 2, 4, th.bars);
+    p.rect(cx + 8, cy - 6, 2, 4, th.bars);
+    p.rect(cx - 10, cy - 9, 2, 3, th.torch);
+    p.rect(cx + 8, cy - 9, 2, 3, th.torch);
+    p.px(cx - 9, cy - 9, th.torchCore);
+    p.px(cx + 9, cy - 9, th.torchCore);
+  } else if (styleId === 'triumph') {
+    // === STYLE: ARCO TRIUNFAL — Sweeping monumental arch flanked by carved obelisks ===
+    // Flanking obelisk pedestals & tall obelisks
+    p.isoBox(cx - 24, cy + 2, 5, 4, 12, th.stoneLight, th.stoneMid, th.stoneDark, th.stoneDark, th.stoneShade, true);
+    p.isoBox(cx + 24, cy + 2, 5, 4, 12, th.stoneLight, th.stoneMid, th.stoneDark, th.stoneDark, th.stoneShade, true);
+    p.poly(
+      [
+        [cx - 24, cy - 42],
+        [cx - 21, cy - 10],
+        [cx - 27, cy - 10],
+      ],
+      th.stoneMid,
+      th.stoneLight
+    );
+    p.poly(
+      [
+        [cx + 24, cy - 42],
+        [cx + 27, cy - 10],
+        [cx + 21, cy - 10],
+      ],
+      th.stoneMid,
+      th.stoneDark
+    );
+    p.rect(cx - 25, cy - 44, 2, 3, th.trimGold);
+    p.rect(cx + 23, cy - 44, 2, 3, th.trimGold);
+    p.px(cx - 24, cy - 45, th.torchCore);
+    p.px(cx + 24, cy - 45, th.torchCore);
+
+    // Thick monumental arch piers
+    p.isoBox(cx - 14, cy + 2, 7, 5, 29, th.stoneLight, th.stoneMid, th.stoneDark, th.stoneDark, th.stoneShade, true);
+    p.isoBox(cx + 14, cy + 2, 7, 5, 29, th.stoneLight, th.stoneMid, th.stoneDark, th.stoneDark, th.stoneShade, true);
+    // Grand stepped frieze / attic crown
+    p.isoBox(cx, cy - 22, 22, 5, 11, th.stoneLight, th.stoneMid, th.stoneDark, th.stoneDark, th.stoneShade, true);
+    p.rect(cx - 22, cy - 24, 44, 2, th.trimGold);
+    p.rect(cx - 20, cy - 34, 40, 2, th.trimGold);
+    // Stepped triumph roof crest
+    p.isoBox(cx, cy - 35, 14, 4, 7, th.roofLight, th.roofMid, th.roofDark, th.roofDeep, th.roofDeep, true);
+    // Monumental crown emblem / sun orb
+    p.rect(cx - 4, cy - 47, 8, 6, th.trimGold);
+    p.ellipse(cx, cy - 46, 5, 5, th.torch);
+    p.ellipse(cx, cy - 46, 3, 3, th.torchCore);
+
+    // Wide sweeping triumphal archway
+    p.rect(cx - 9, cy - 16, 18, 18, th.archDark);
+    p.ellipse(cx, cy - 15, 9, 6, th.archDark);
+    // Double gold arch trim
+    p.rect(cx - 10, cy - 17, 1, 19, th.trimGold);
+    p.rect(cx + 9, cy - 17, 1, 19, th.trimGold);
+    p.rect(cx - 9, cy - 21, 18, 2, th.trimGold);
+    // Hanging triumph silk banners
+    p.rect(cx - 17, cy - 21, 4, 15, th.banner);
+    p.rect(cx - 16, cy - 18, 2, 3, th.bannerAccent);
+    p.rect(cx + 13, cy - 21, 4, 15, th.banner);
+    p.rect(cx + 14, cy - 18, 2, 3, th.bannerAccent);
+    // Decorative frieze reliefs
+    for (let rx = -14; rx <= 14; rx += 7) {
+      p.rect(cx + rx - 2, cy - 31, 4, 5, th.roofMid);
+      p.px(cx + rx, cy - 29, th.bannerAccent);
+    }
+    // Braziers atop pedestals
+    p.rect(cx - 25, cy - 12, 3, 3, th.torch);
+    p.rect(cx + 22, cy - 12, 3, 3, th.torch);
+    p.px(cx - 24, cy - 12, th.torchCore);
+    p.px(cx + 23, cy - 12, th.torchCore);
+  } else {
+    // === STYLE: CIDADELA — Triple-turret grand keep gatehouse with soaring center spire ===
+    // Low curtain bastions
+    p.isoBox(cx - 23, cy + 2, 6, 4, 18, th.stoneLight, th.stoneMid, th.stoneDark, th.stoneDark, th.stoneShade, true);
+    p.isoBox(cx + 23, cy + 2, 6, 4, 18, th.stoneLight, th.stoneMid, th.stoneDark, th.stoneDark, th.stoneShade, true);
+    p.isoGable(cx - 23, cy - 16, 7, 4, 10, th.roofMid, th.roofDark, th.roofLight, th.roofDeep, th.trimGold);
+    p.isoGable(cx + 23, cy - 16, 7, 4, 10, th.roofMid, th.roofDark, th.roofLight, th.roofDeep, th.trimGold);
+
+    // Mid twin flanking bastions
+    p.isoBox(cx - 14, cy + 2, 7, 5, 29, th.stoneLight, th.stoneMid, th.stoneDark, th.stoneDark, th.stoneShade, true);
+    p.isoBox(cx + 14, cy + 2, 7, 5, 29, th.stoneLight, th.stoneMid, th.stoneDark, th.stoneDark, th.stoneShade, true);
+    p.isoGable(cx - 14, cy - 27, 8, 4.5, 13, th.roofMid, th.roofDark, th.roofLight, th.roofDeep, th.trimGold);
+    p.isoGable(cx + 14, cy - 27, 8, 4.5, 13, th.roofMid, th.roofDark, th.roofLight, th.roofDeep, th.trimGold);
+
+    // Soaring central keep spire directly over the arch
+    p.isoBox(cx, cy - 16, 10, 5, 21, th.stoneLight, th.stoneMid, th.stoneDark, th.stoneDark, th.stoneShade, true);
+    p.rect(cx - 9, cy - 28, 18, 2, th.trimGold);
+    p.isoGable(cx, cy - 37, 11, 5.5, 18, th.roofLight, th.roofMid, th.roofLight, th.roofDeep, th.trimGold);
+    // Tall golden flagpole & waving pennant
+    p.rect(cx - 1, cy - 61, 2, 8, th.trimGold);
+    p.rect(cx + 1, cy - 60, 8, 4, th.banner);
+    p.rect(cx + 2, cy - 59, 4, 2, th.bannerAccent);
+    // Glowing rose/citadel window
+    p.ellipse(cx, cy - 29, 3, 4, th.torch);
+    p.ellipse(cx, cy - 29, 1.5, 2, th.torchCore);
+
+    // Heavy arched doorway & double portcullis
+    p.rect(cx - 8, cy - 13, 16, 15, th.archDark);
+    p.rect(cx - 6, cy - 15, 12, 3, th.archDark);
+    p.rect(cx - 9, cy - 15, 18, 2, th.trimGold);
+    for (let gx = -6; gx <= 6; gx += 3) p.line(cx + gx, cy - 13, cx + gx, cy + 1, th.bars);
+    p.line(cx - 7, cy - 8, cx + 7, cy - 8, th.bars);
+    p.line(cx - 7, cy - 4, cx + 7, cy - 4, th.bars);
+
+    // Banners on mid bastions
+    p.rect(cx - 16, cy - 22, 4, 12, th.banner);
+    p.px(cx - 14, cy - 18, th.bannerAccent);
+    p.rect(cx + 12, cy - 22, 4, 12, th.banner);
+    p.px(cx + 14, cy - 18, th.bannerAccent);
+
+    // Warm sconces
+    p.rect(cx - 10, cy - 8, 2, 3, th.torch);
+    p.rect(cx + 8, cy - 8, 2, 3, th.torch);
+    p.px(cx - 9, cy - 8, th.torchCore);
+    p.px(cx + 9, cy - 8, th.torchCore);
+  }
+
+  // Biome-specific signature pixel flourishes!
+  if (themeId === 'glacial') {
+    // Hanging icicles beneath arch & snow caps
+    for (let ix = -7; ix <= 7; ix += 3) p.rect(cx + ix, cy - 14, 1, 2 + (Math.abs(ix) % 2), '#e3f9ff');
+    p.rect(cx - 18, cy - 30, 5, 2, '#ffffff');
+    p.rect(cx + 13, cy - 30, 5, 2, '#ffffff');
+  } else if (themeId === 'jungle') {
+    // Lush draped emerald vines & glowing jungle blossoms
+    p.line(cx - 13, cy - 28, cx - 10, cy - 14, '#46a856');
+    p.line(cx + 13, cy - 26, cx + 10, cy - 12, '#58c769');
+    p.rect(cx - 8, cy - 15, 3, 2, '#7be082');
+    p.rect(cx + 5, cy - 15, 3, 2, '#58c769');
+    p.px(cx - 11, cy - 20, '#ff8f70');
+    p.px(cx + 11, cy - 18, '#ffd166');
+  } else if (themeId === 'volcanic') {
+    // Glowing lava cracks snaking up the dark basalt towers
+    p.line(cx - 18, cy - 4, cx - 14, cy - 12, '#ff5d1c');
+    p.px(cx - 16, cy - 8, '#ffd05c');
+    p.line(cx + 17, cy - 2, cx + 13, cy - 10, '#ff5d1c');
+    p.px(cx + 15, cy - 6, '#ffd05c');
+  } else if (themeId === 'swamp') {
+    // Hanging bog moss & pale spore drips
+    p.line(cx - 9, cy - 15, cx - 9, cy - 9, '#6f9c4e');
+    p.line(cx + 8, cy - 15, cx + 8, cy - 8, '#6f9c4e');
+    p.px(cx - 18, cy - 15, '#a4f57f');
+    p.px(cx + 18, cy - 13, '#a4f57f');
+  } else if (themeId === 'mystic') {
+    // Glowing arcane runes along the outer piers
+    p.px(cx - 13, cy - 8, '#82f5ff');
+    p.px(cx - 13, cy - 5, '#c49cff');
+    p.px(cx + 13, cy - 8, '#82f5ff');
+    p.px(cx + 13, cy - 5, '#c49cff');
+  } else if (themeId === 'desert') {
+    // Radiant golden sun disc inlay above threshold
+    p.ellipse(cx, cy - 17, 3, 2, '#ffd859');
+    p.px(cx, cy - 17, '#ffffff');
+  } else if (themeId === 'timber') {
+    // Crossed dark oak reinforcement beams on front towers
+    p.line(cx - 20, cy - 2, cx - 12, cy - 10, '#4f3217');
+    p.line(cx + 12, cy - 2, cx + 20, cy - 10, '#4f3217');
+  }
+
+  p.outline(themeId === 'glacial' ? '#1c3b57' : themeId === 'volcanic' ? '#12080a' : '#1b140e');
+  return p.toSprite(cx, cy);
+}
+
+export function getBuildingSprite(
+  defId: string,
+  mergeTier = 1,
+  gateTheme?: GateThemeId,
+  gateStyle?: GateArchStyle
+): PixelSprite {
   const tier = Math.max(1, Math.min(4, Math.floor(mergeTier || 1)));
-  const cacheKey = `${defId}_t${tier}`;
+  const cacheKey =
+    defId === 'portao_real'
+      ? `${defId}_${gateTheme || 'royal'}_${gateStyle || 'castle'}`
+      : `${defId}_t${tier}`;
   const cached = buildingCache.get(cacheKey);
   if (cached) return cached;
 
@@ -648,32 +1087,7 @@ export function getBuildingSprite(defId: string, mergeTier = 1): PixelSprite {
 
   switch (defId) {
     case 'portao_real': {
-      const p = new PixelPainter(44, 48);
-      const cx = 22;
-      const cy = 37;
-      // Twin stone gatehouse towers
-      p.isoBox(cx - 10, cy + 1, 5, 3, 21, '#cfc5ad', '#a69b82', '#7d735e', '#91866e', '#69604d', true);
-      p.isoBox(cx + 10, cy + 1, 5, 3, 21, '#cfc5ad', '#a69b82', '#7d735e', '#91866e', '#69604d', true);
-      // Center bridge & crenellations
-      p.isoBox(cx, cy - 9, 8, 3, 6, '#c7bda5', '#9c9178', '#736a56', undefined, undefined, true);
-      for (let x = -6; x <= 6; x += 3) p.rect(cx + x, cy - 17, 2, 2, '#d9cfb6');
-      // Conical crimson tiled roofs
-      p.isoGable(cx - 10, cy - 20, 6, 3, 10, '#a3362e', '#75221c', '#c24d42', '#591813', '#e0b354');
-      p.isoGable(cx + 10, cy - 20, 6, 3, 10, '#a3362e', '#75221c', '#c24d42', '#591813', '#e0b354');
-      // Portcullis archway
-      p.rect(cx - 4, cy - 6, 8, 8, '#1f1610');
-      for (let gx = -3; gx <= 3; gx += 2) p.line(cx + gx, cy - 5, cx + gx, cy + 1, '#5e5548');
-      p.line(cx - 3, cy - 3, cx + 3, cy - 3, '#5e5548');
-      // Royal gold banners on towers
-      p.rect(cx - 12, cy - 14, 3, 7, '#c7972e');
-      p.px(cx - 11, cy - 12, '#fff0b3');
-      p.rect(cx + 9, cy - 14, 3, 7, '#c7972e');
-      p.px(cx + 10, cy - 12, '#fff0b3');
-      // Warm torch sconces
-      p.px(cx - 6, cy - 2, '#ffae42');
-      p.px(cx + 6, cy - 2, '#ffae42');
-      p.outline();
-      sp = p.toSprite(cx, cy);
+      sp = drawGrandGateSprite(gateTheme, gateStyle);
       break;
     }
 

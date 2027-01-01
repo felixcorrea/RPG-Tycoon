@@ -46,6 +46,8 @@ export const Minimap: React.FC<MinimapProps> = ({ gameState, onJumpToGrid }) => 
                 ? '#1e1b20'
                 : t.terrain === 'mystic'
                 ? '#27213d'
+                : t.terrain === 'jungle'
+                ? '#182b1c'
                 : '#1f2b1c';
           } else if (t.hasPath || t.isBridge) {
             ctx.fillStyle = t.isBridge
@@ -65,6 +67,8 @@ export const Minimap: React.FC<MinimapProps> = ({ gameState, onJumpToGrid }) => 
             ctx.fillStyle = '#49424d';
           } else if (t.terrain === 'mystic') {
             ctx.fillStyle = '#5c5294';
+          } else if (t.terrain === 'jungle') {
+            ctx.fillStyle = '#32733f';
           } else if (t.terrain === 'meadow') {
             ctx.fillStyle = '#5f9446';
           } else {

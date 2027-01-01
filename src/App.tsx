@@ -73,6 +73,8 @@ import {
   resurrectVisitor,
   saveGame,
   setBuildingBannerColor,
+  setGateStyle,
+  setGateTheme,
   setMonsterTint,
   setVisitorCloakColor,
   setVisitorTitle,
@@ -109,6 +111,8 @@ import {
   Difficulty,
   FloorThemeId,
   GameState,
+  GateArchStyle,
+  GateThemeId,
   HeldEntity,
   LightningRollResult,
   MonsterKind,
@@ -1169,6 +1173,20 @@ export default function App() {
     }
   };
 
+  const handleSetGateTheme = (buildingId: string, theme: GateThemeId) => {
+    if (setGateTheme(stateRef.current, buildingId, theme)) {
+      syncSnapshot();
+      saveGame(stateRef.current);
+    }
+  };
+
+  const handleSetGateStyle = (buildingId: string, style: GateArchStyle) => {
+    if (setGateStyle(stateRef.current, buildingId, style)) {
+      syncSnapshot();
+      saveGame(stateRef.current);
+    }
+  };
+
   const handleMergeBuilding = (buildingId: string, neighborId?: string) => {
     const res = mergeBuildings(stateRef.current, buildingId, neighborId);
     showToast(res.message);
@@ -1634,6 +1652,8 @@ export default function App() {
             onSetVisitorCloakColor={handleSetVisitorCloakColor}
             onSetVisitorTitle={handleSetVisitorTitle}
             onSetBuildingBannerColor={handleSetBuildingBannerColor}
+            onSetGateTheme={handleSetGateTheme}
+            onSetGateStyle={handleSetGateStyle}
             onSetMonsterTint={handleSetMonsterTint}
             onUpgradeDungeon={handleUpgradeDungeon}
             onMergeBuilding={handleMergeBuilding}

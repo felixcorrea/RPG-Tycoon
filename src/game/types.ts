@@ -230,9 +230,18 @@ export type TerrainType =
   | 'snow'
   | 'swamp'
   | 'ash'
-  | 'mystic';
+  | 'mystic'
+  | 'jungle';
 
-export type FloorThemeId = 'grass' | 'sand' | 'snow' | 'swamp' | 'dirt' | 'ash' | 'mystic';
+export type FloorThemeId =
+  | 'grass'
+  | 'sand'
+  | 'snow'
+  | 'swamp'
+  | 'dirt'
+  | 'ash'
+  | 'mystic'
+  | 'jungle';
 
 export interface FloorThemeDef {
   id: FloorThemeId;
@@ -245,18 +254,70 @@ export interface FloorThemeDef {
   cliffRight: string;
   cliffLeft: string;
   cliffRim: string;
+  matchingPathId?: PathThemeId;
 }
 
-export type PathThemeId = 'stone' | 'wood' | 'dirt_road' | 'marble' | 'cobble_dark' | 'moss';
+export type PathThemeId =
+  | 'stone'
+  | 'wood'
+  | 'dirt_road'
+  | 'marble'
+  | 'cobble_dark'
+  | 'moss'
+  | 'grass_trail'
+  | 'jungle'
+  | 'sand'
+  | 'ice'
+  | 'swamp'
+  | 'ash'
+  | 'mystic';
 
 export interface PathThemeDef {
   id: PathThemeId;
   name: string;
+  subtitle?: string;
   swatch: string;
   accent: string;
   previewFill: string;
   previewStroke: string;
   minimap: string;
+  matchesFloor?: FloorThemeId;
+}
+
+export type GateThemeId =
+  | 'royal'
+  | 'glacial'
+  | 'jungle'
+  | 'desert'
+  | 'volcanic'
+  | 'swamp'
+  | 'mystic'
+  | 'timber';
+
+export type GateArchStyle = 'castle' | 'triumph' | 'citadel';
+
+export interface GateThemeDef {
+  id: GateThemeId;
+  name: string;
+  description: string;
+  swatch: string;
+  accent: string;
+  stoneLight: string;
+  stoneMid: string;
+  stoneDark: string;
+  stoneShade: string;
+  roofLight: string;
+  roofMid: string;
+  roofDark: string;
+  roofDeep: string;
+  trimGold: string;
+  banner: string;
+  bannerAccent: string;
+  torch: string;
+  torchCore: string;
+  archDark: string;
+  bars: string;
+  fxColor: string;
 }
 
 export interface Resources {
@@ -419,6 +480,8 @@ export interface BuildingInstance {
   totalHeroGoldLooted?: number;
   // Customization
   bannerColor?: string;
+  gateTheme?: GateThemeId;
+  gateStyle?: GateArchStyle;
   // Wood gathering settings (for bosque / floresta)
   woodWage?: number;
   woodGathered?: number;

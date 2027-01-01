@@ -24,6 +24,8 @@ import {
   BUILDINGS,
   DIFFICULTIES,
   DUNGEON_ORDER,
+  GATE_STYLE_DEFS,
+  GATE_THEME_DEFS,
   MONSTER_DEFS,
   formatGold,
 } from '../game/catalog';
@@ -51,7 +53,7 @@ import {
   hasAdjacentWater,
   isSectorAvailable,
 } from '../game/engine';
-import { GameState, SelectedEntity } from '../game/types';
+import { GameState, GateArchStyle, GateThemeId, SelectedEntity } from '../game/types';
 import { BuildingSpriteThumb, HeroSpriteThumb, MonsterSpriteThumb } from './SpriteThumb';
 
 const SWATCH_COLORS = ['#c4453a', '#3574c4', '#38995a', '#c99732', '#7e49b8', '#2f969e'];
@@ -80,6 +82,8 @@ interface InspectorPanelProps {
   onSetVisitorCloakColor: (visitorId: string, color: string) => void;
   onSetVisitorTitle: (visitorId: string, title: string) => void;
   onSetBuildingBannerColor: (buildingId: string, color?: string) => void;
+  onSetGateTheme: (buildingId: string, theme: GateThemeId) => void;
+  onSetGateStyle: (buildingId: string, style: GateArchStyle) => void;
   onSetMonsterTint: (monsterId: string, color?: string) => void;
   onUpgradeDungeon: (buildingId: string, kind: 'floor' | 'boss' | 'treasure' | 'trap') => void;
   onMergeBuilding: (buildingId: string, neighborId?: string) => void;
@@ -111,6 +115,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onSetVisitorCloakColor,
   onSetVisitorTitle,
   onSetBuildingBannerColor,
+  onSetGateTheme,
+  onSetGateStyle,
   onSetMonsterTint,
   onUpgradeDungeon,
   onMergeBuilding,
@@ -802,6 +808,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 size={90}
                 bannerColor={b.bannerColor}
                 mergeTier={eff.mergeTier}
+                gateTheme={b.gateTheme}
+                gateStyle={b.gateStyle}
               />
             </div>
             <div className="flex-1 space-y-1.5 text-[10.5px]">
@@ -1338,8 +1346,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           {b.defId === 'portao_real' && (() => {
             const questing = gameState.visitors.filter((v) => v.alive && v.state === 'ON_QUEST');
             const aliveTotal = gameState.visitors.filter((v) => v.alive).length;
+            const activeTheme: GateThemeId = b.gateTheme || 'royal';
+            const activeStyle: GateArchStyle = b.gateStyle || 'castle';
             return (
-              <div className="p-2.5 bg-[#dfd0b0] border border-[#9c7d48]/60 space-y-2">
+              <div className="p-2.5 bg-[#dfd0b0] border border-[#9c7d48]/60 space-y-2.5">
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-[11px] font-semibold text-[#3d2b16]">
                     <span>Taxa de Entrada</span>
@@ -1373,6 +1383,63 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     <span>Receita: <GoldAmount value={b.totalRevenue} iconClassName="w-3 h-3 text-amber-700" /></span>
                   </div>
                 </div>
+
+                {/* Gate architectural style picker */}
+                <div className="space-y-1 pt-2 border-t border-[#9c7d48]/40">
+                  <div className="text-[10.5px] font-semibold text-[#3d2b16]">Estilo do Portão</div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {GATE_STYLE_DEFS.map((st) => {
+                      const isSel = activeStyle === st.id;
+                      return (
+                        <button
+                          key={st.id}
+                          onClick={() => onSetGateStyle(b.id, st.id)}
+                          title={st.description}
+                          className={`px-1.5 py-1.5 text-[10px] font-semibold border transition-colors cursor-pointer text-center leading-tight ${
+                            isSel
+                              ? 'bg-[#3d2b16] text-[#ffe89c] border-[#d4a546] shadow-inner'
+                              : 'bg-[#efe2c4] text-[#453118] border-[#8f6f3b]/70 hover:bg-white'
+                          }`}
+                        >
+                          {st.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Gate visual theme picker */}
+                <div className="space-y-1.5 pt-2 border-t border-[#9c7d48]/40">
+                  <div className="text-[10.5px] font-semibold text-[#3d2b16]">Tema Visual</div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {GATE_THEME_DEFS.map((th) => {
+                      const isSel = activeTheme === th.id;
+                      return (
+                        <button
+                          key={th.id}
+                          onClick={() => onSetGateTheme(b.id, th.id)}
+                          title={th.description}
+                          className={`flex items-center gap-1.5 px-1.5 py-1 border text-left transition-colors cursor-pointer ${
+                            isSel
+                              ? 'bg-[#3d2b16] text-[#ffe89c] border-[#d4a546]'
+                              : 'bg-[#efe2c4] text-[#3d2b16] border-[#8f6f3b]/70 hover:bg-white'
+                          }`}
+                        >
+                          <span
+                            className="w-4 h-4 shrink-0 border"
+                            style={{
+                              backgroundColor: th.swatch,
+                              borderColor: th.accent,
+                              backgroundImage: `linear-gradient(135deg, ${th.accent}55 0%, transparent 60%)`,
+                            }}
+                          />
+                          <span className="text-[10.5px] font-semibold truncate">{th.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-2 gap-2 text-center pt-1.5 border-t border-[#9c7d48]/40">
                   <div>
                     <div className="text-[10px] text-[#6b5437]">No Parque</div>
