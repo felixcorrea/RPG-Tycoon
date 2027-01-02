@@ -65,6 +65,7 @@ import {
   placePath,
   placeSand,
   placeWater,
+  recalculateClanPrestige,
   removeEventQueueItem,
   renameBuilding,
   renameMonster,
@@ -983,6 +984,7 @@ export default function App() {
       } else {
         b.closedReason = 'Fechada manualmente pelo jogador (sem custo de manutenção).';
       }
+      recalculateClanPrestige(stateRef.current);
       syncSnapshot();
     }
   };
@@ -1999,7 +2001,7 @@ export default function App() {
               <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto wood-panel border-2 border-amber-400 p-4 text-[#f5e6c8] shadow-2xl space-y-3">
                 <div className="flex items-center gap-2 text-amber-300 font-display font-bold text-base">
                   <Shield className="w-5 h-5 shrink-0" />
-                  Informe do Dia 7: O Poder dos Clãs
+                  Mensageiro do Vale: O Poder dos Clãs
                 </div>
                 <p className="text-xs leading-relaxed text-[#ebd7b2]">
                   Seu parque já ganhou fama no vale! Agora é um ótimo momento para fundar <b>Clãs</b> — eles ajudam a cidadela a crescer mais rápido e com mais movimento:

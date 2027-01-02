@@ -384,12 +384,13 @@ export function recalculateClanPrestige(state: GameState) {
   for (const clan of state.clans) {
     const st = getClanStats(state, clan.id);
     const tenureBonus = Math.floor(st.totalTenureDays * 0.8);
-    const territoryBonus = st.conqueredCount * 10 + st.clanBuildings.length * 6;
-    const combatBonus = clan.monstersKilled * 3 + clan.duelsWon * 4;
-    const dailyBonus = clan.prestige; // preserve earned daily prestige from special buildings
-    // Floor prestige by live computed value so adding buildings/tenure immediately reflects
-    const computed = tenureBonus + territoryBonus + combatBonus;
-    clan.prestige = Math.max(dailyBonus, computed);
+    // Fixed prestige granted only while the clan currently dominates each dungeon or owns each open clan building
+    const dungeonPrestige = st.conqueredCount * 12;
+    const clanBuildingPrestige = st.clanBuildings
+      .filter((b) => b.isOpen)
+      .reduce((sum, b) => sum + (BUILDINGS[b.defId]?.clanBonusPrestigeFixed ?? 6), 0);
+    const combatBonus = (clan.monstersKilled || 0) * 3 + (clan.duelsWon || 0) * 4;
+    clan.prestige = Math.max(0, tenureBonus + dungeonPrestige + clanBuildingPrestige + combatBonus);
   }
 }
 
@@ -886,20 +887,33 @@ export function getDungeonEffectiveStats(b: BuildingInstance, currentDay?: numbe
   const mergeBonusFloors = mergeTier - 1;
   const isConvertedRuins = !!(def?.isConvertedRuins || b.isConvertedRuins);
   const ruinOriginDay = isConvertedRuins ? Math.max(1, b.convertedAtDay ?? b.builtAtDay ?? currentDay ?? 1) : 0;
-  const ruinDayBonus = isConvertedRuins ? Math.min(10, Math.floor((ruinOriginDay - 1) / 3)) : 0;
-  const ruinFloorBonus = isConvertedRuins ? Math.min(3, Math.floor((ruinOriginDay - 1) / 6)) : 0;
+  // Converted ruins from depleted mines/groves/channelers stay balanced at low level
+  const ruinDayBonus = isConvertedRuins ? Math.min(2, Math.floor((ruinOriginDay - 1) / 14)) : 0;
+  const ruinFloorBonus = isConvertedRuins ? Math.min(1, Math.floor((ruinOriginDay - 1) / 24)) : 0;
   const extraFloors = b.extraFloors || 0;
   const bossLevelBonus = (b.bossLevelBonus || 0) + ruinDayBonus;
   const treasureLevel = b.treasureLevel || 0;
   const trapLevel = b.trapLevel || 0;
   const floors = (def?.floors || 2) + extraFloors + mergeBonusFloors + ruinFloorBonus;
-  const recommendedMinLevel = (def?.recommendedMinLevel || 1) + Math.floor(ruinDayBonus * 0.65);
-  const bossLevel = (def?.recommendedMinLevel || 1) + 1 + bossLevelBonus + Math.floor(mergeBonusFloors * 0.7);
-  const duration = Math.round((def?.serviceDuration || 10) + (extraFloors + ruinFloorBonus) * 3.2 + mergeBonusFloors * 1.5);
+  const baseLevel = def?.recommendedMinLevel || 1;
+  const recommendedMinLevel =
+    baseLevel +
+    (isConvertedRuins ? Math.min(1, Math.floor(ruinDayBonus / 2)) : 0) +
+    Math.floor(extraFloors * 0.5) +
+    Math.floor(bossLevelBonus * 0.45);
+  const bossLevel = baseLevel + 1 + bossLevelBonus + Math.floor(mergeBonusFloors * 0.7);
+  const dungeonLevel = baseLevel + extraFloors + mergeBonusFloors + Math.floor(bossLevelBonus * 0.5);
+  const duration = Math.round((def?.serviceDuration || 10) + (extraFloors + ruinFloorBonus) * 3.0 + mergeBonusFloors * 1.4);
   const rewardMult =
-    1 + treasureLevel * 0.28 + extraFloors * 0.14 + mergeBonusFloors * 0.25 + ruinDayBonus * 0.15;
-  const trapDc = 10 + Math.floor(floors * 0.8) + trapLevel * 2 + Math.floor(ruinDayBonus * 0.5);
+    1 + treasureLevel * 0.34 + extraFloors * 0.14 + mergeBonusFloors * 0.25 + ruinDayBonus * 0.1;
+  const xpMult =
+    1 + extraFloors * 0.25 + mergeBonusFloors * 0.18 + bossLevelBonus * 0.35 + treasureLevel * 0.04;
+  const xpReward = Math.round((def?.xpReward || 60) * 1.4 * xpMult);
+  const challengeRating = bossLevel * 20 + floors * 16 + bossLevelBonus * 16;
+  const trapDc = 10 + Math.floor(floors * 0.8) + trapLevel * 2 + Math.floor(ruinDayBonus * 0.4);
   return {
+    baseLevel,
+    dungeonLevel,
     floors,
     extraFloors,
     bossLevel,
@@ -908,6 +922,9 @@ export function getDungeonEffectiveStats(b: BuildingInstance, currentDay?: numbe
     trapLevel,
     duration,
     rewardMult,
+    xpMult,
+    xpReward,
+    challengeRating,
     trapDc,
     isConvertedRuins,
     ruinOriginDay,
@@ -1268,22 +1285,32 @@ export function upgradeDungeon(
   if (kind === 'floor') {
     b.extraFloors = (b.extraFloors || 0) + 1;
     const st = getDungeonEffectiveStats(b);
-    addFloat(state, b.x, b.y, `+1 Andar (${st.floors}a)`, '#ffd066', 48);
+    addFloat(state, b.x, b.y, `+1 Andar (${st.floors}a · +XP)`, '#ffd066', 48);
     sound.build();
-    return { ok: true, message: `${getBuildingDisplayName(b)} agora tem ${st.floors} andares (${st.duration}s)!` };
+    return {
+      ok: true,
+      message: `${getBuildingDisplayName(b)} agora tem ${st.floors} andares (${st.xpReward} XP · ${st.duration}s)!`,
+    };
   }
   if (kind === 'boss') {
     b.bossLevelBonus = (b.bossLevelBonus || 0) + 1;
     const st = getDungeonEffectiveStats(b);
-    addFloat(state, b.x, b.y, `Chefe Nv.${st.bossLevel}`, '#ff8066', 48);
+    addFloat(state, b.x, b.y, `Chefe Nv.${st.bossLevel} (+XP)`, '#ff8066', 48);
     sound.build();
-    return { ok: true, message: `Chefe elevado para Nv. ${st.bossLevel}!` };
+    return {
+      ok: true,
+      message: `Chefe elevado para Nv. ${st.bossLevel} (${st.xpReward} XP e desafio maior)!`,
+    };
   }
   if (kind === 'treasure') {
     b.treasureLevel = (b.treasureLevel || 0) + 1;
+    const st = getDungeonEffectiveStats(b);
     addFloat(state, b.x, b.y, `Tesouro Nv.${b.treasureLevel}`, '#ffe082', 48);
     sound.build();
-    return { ok: true, message: `Tesouros aprimorados para Nv. ${b.treasureLevel}!` };
+    return {
+      ok: true,
+      message: `Tesouros aprimorados para Nv. ${b.treasureLevel} (${st.rewardMin}–${st.rewardMax}o · atrai caçadores de ouro)!`,
+    };
   }
   b.trapLevel = (b.trapLevel || 0) + 1;
   addFloat(state, b.x, b.y, `Armadilhas Nv.${b.trapLevel}`, '#d4a3ff', 48);
@@ -1652,7 +1679,7 @@ export function createVisitor(
     advClass,
     level,
     xp: 0,
-    xpToNext: 90,
+    xpToNext: 60,
     hp: maxHp,
     maxHp,
     energy: Math.floor(randRange(72, 100)),
@@ -1810,6 +1837,7 @@ export function createInitialGameState(difficulty: Difficulty = 'normal'): GameS
     clans: [],
     showClanOverlay: false,
     clanDay7NoticeShown: false,
+    clanNoticeDay: 6 + Math.floor(Math.random() * 3),
     seaUnlocked: false,
     turtles: createInitialGiantTurtles(),
     season: 'primavera',
@@ -3066,23 +3094,25 @@ function getMonsterInterest(
 
   if (gap > 0) {
     // Stronger monster: never proactively seek or cross the map to suicide.
-    // Interest only exists when very close (proximity encounter/self-defense).
-    const maxDefenseDist = gap <= 2 ? 2.2 : 1.35;
+    // Interest only exists when practically colliding (self-defense).
+    const maxDefenseDist = gap <= 1 ? 1.8 : 1.1;
     const isClose = dist <= maxDefenseDist;
     return {
       interested: isClose,
       canApproach: false,
-      score: isClose ? Math.max(1, 14 - gap * 4) : 0,
+      score: isClose ? Math.max(1, 10 - gap * 4) : 0,
     };
   }
 
-  // Hero level >= effective monster level: willing to approach and fight,
-  // with interest increasing as the hero's level advantage grows.
+  // Hero level >= effective monster level: prioritize monsters closest to the hero's level for XP gain!
   const advantage = v.level - effectiveLevel;
-  const maxNoticeDist = Math.min(28, 9 + advantage * 3);
+  const maxNoticeDist = Math.min(28, 12 + Math.min(advantage, 4) * 3);
   const canApproach = dist <= maxNoticeDist;
+  const levelFitBonus =
+    advantage <= 2 ? 62 : advantage <= 4 ? 36 : Math.max(10, 26 - (advantage - 4) * 4);
+  const xpUrgency = v.level < 20 ? 12 + Math.round((v.xp / Math.max(1, v.xpToNext)) * 12) : 0;
   const score = canApproach
-    ? 40 + advantage * 18 + (m.isEvent ? 16 : 0) - dist * 1.4
+    ? levelFitBonus + xpUrgency + (m.isEvent ? 14 : 0) - dist * 1.4
     : 0;
   return {
     interested: canApproach,
@@ -4038,7 +4068,9 @@ function resolveMonsterSkirmish(state: GameState, m: MonsterUnit, fighters: Visi
       if (remainder > 0) remainder -= 1;
       const totalGain = loot + bountyShare;
       grantVisitorGold(state, r, totalGain, m.name);
-      r.xp += def.xpReward * (m.isEvent ? 1.4 : 1);
+      const monBaseLv = MONSTER_DEFS[m.kind]?.baseLevel || 1;
+      const monLvScale = 1 + Math.max(0, m.level - monBaseLv) * 0.14;
+      r.xp += Math.round(def.xpReward * (m.isEvent ? 1.5 : 1.2) * monLvScale);
       const renownGain = m.isCalamity ? 12 : m.isEvent ? 4 : Math.max(1, Math.floor(m.level / 3));
       r.renown = (r.renown || 0) + renownGain;
       r.prestige += m.isCalamity ? 30 : m.isEvent ? 14 : 5;
@@ -4047,7 +4079,7 @@ function resolveMonsterSkirmish(state: GameState, m: MonsterUnit, fighters: Visi
         const clan = getClanById(state, r.clanId);
         if (clan) {
           clan.monstersKilled += 1;
-          clan.prestige += m.isCalamity ? 12 : m.isEvent ? 6 : 3;
+          recalculateClanPrestige(state);
         }
       }
       if (m.isCalamity) {
@@ -4172,48 +4204,64 @@ function chooseDungeonForVisitor(state: GameState, v: Visitor): BuildingInstance
       ? getDominantClanNear(state, v.x, v.y, 14)
       : null;
   const inRivalArea = !!localTerritory && localTerritory.clanId !== v.clanId;
+  const wantsLevelUp = v.level < 20;
+  const xpProgress = clamp(v.xp / Math.max(1, v.xpToNext), 0, 1);
+  const moneyNeed = v.gold < 120 ? 1.5 : v.gold < 260 ? 1.0 : 0.45;
 
   const scored = dungeons
     .map((b) => {
       const def = BUILDINGS[b.defId];
       const dStats = getDungeonEffectiveStats(b, state.day);
-      const effectiveMinL =
-        dStats.recommendedMinLevel +
-        Math.floor((b.extraFloors || 0) * 0.5) +
-        Math.floor((b.bossLevelBonus || 0) * 0.4);
-      const maxL =
+      const effectiveMinL = dStats.recommendedMinLevel;
+      const effectiveMaxL = Math.max(
+        effectiveMinL + 2,
         (def.recommendedMaxLevel || 4) +
-        dStats.ruinDayBonus +
-        Math.floor((b.extraFloors || 0) * 0.5);
+          Math.floor((b.extraFloors || 0) * 0.5) +
+          Math.floor((b.bossLevelBonus || 0) * 0.5) +
+          (dStats.isConvertedRuins ? Math.min(1, Math.floor(dStats.ruinDayBonus / 2)) : 0)
+      );
 
-      // Hard rule: never enter a dungeon above the hero's level!
+      // Hard rule: never pick a dungeon whose level is too high for the adventurer!
       if (v.level < effectiveMinL) return null;
       // Classless beginners only dare the simplest level-1 dungeons
       if (v.advClass === 'Sem Classe' && effectiveMinL > 1) return null;
       if (b.fee > v.gold) return null;
 
-      let score = 50 + (v.level - effectiveMinL) * 6;
-      if (v.level >= effectiveMinL && v.level <= maxL + 1) score += 55;
-      else if (v.level > maxL + 1) score -= (v.level - maxL) * 10;
-      if (def.recommendedTier?.includes(v.tier)) score += 25;
-      score += (def.floors || 1) * 4;
+      let score = 48;
+      if (v.level >= effectiveMinL && v.level <= effectiveMaxL) {
+        // Sweet spot for leveling up! Prefer appropriate dungeons with better XP reward.
+        score += 70 + (wantsLevelUp ? Math.round(10 + xpProgress * 12) : 0);
+        score += Math.min(28, dStats.xpReward / 18);
+      } else {
+        // Too easy for hero's level: low progression value compared to an appropriate dungeon
+        score -= (v.level - effectiveMaxL) * 14;
+      }
+      if (def.recommendedTier?.includes(v.tier)) score += 20;
+      score += (def.floors || 1) * 3;
+
+      // Increasing treasure (and dropped victim gold hoard) strongly attracts gold-seeking adventurers!
+      const treasureAttraction =
+        dStats.treasureLevel * 14 +
+        Math.min(28, (b.hoardGold || 0) / 18) +
+        Math.max(0, dStats.rewardMax - (def.rewardGoldMax || 80)) * 0.12;
+      score += treasureAttraction * moneyNeed;
 
       // Subtle proximity influence: nearby dungeons are mildly favored over distant ones
       const dist = Math.hypot(b.x - v.x, b.y - v.y);
       score += clamp(12 - dist * 0.75, -9, 12);
 
-      // Clan members eagerly target unconquered or rival-dominated dungeons;
-      // standing inside a rival clan's territory slightly heightens the urge to flip that area!
+      // Clan conquest urge: unclaimed dungeons strongly draw heroes to finish & raise their clan flag!
+      // Rival dungeons also strongly draw raiders, especially inside rival territory.
       if (v.clanId && state.clans && state.clans.length > 0) {
         if (!b.clanId) {
-          score += 28;
+          score += 52;
         } else if (b.clanId !== v.clanId) {
-          score += 36;
+          score += 44;
           if (inRivalArea) {
-            score += localTerritory && b.clanId === localTerritory.clanId ? 14 : 7;
+            score += localTerritory && b.clanId === localTerritory.clanId ? 16 : 8;
           }
         } else {
-          score -= 12;
+          score -= 18;
         }
       }
       return { b, score: score + Math.random() * 14 };
@@ -4321,9 +4369,9 @@ function chooseNextAction(state: GameState, v: Visitor) {
     return;
   }
 
-  // 0a. Clan enlistment & switching (only active when clans exist with an open Sede do Clã!)
-  if (state.clans && state.clans.length > 0 && v.parkTime > 8) {
-    if (!v.clanId && Math.random() < 0.34) {
+  // 0a. Clan enlistment & switching (heroes actively desire to join a clan and feel frustrated if they can't!)
+  if (state.clans && state.clans.length > 0 && v.parkTime > 6) {
+    if (!v.clanId && Math.random() < 0.52) {
       const hall = chooseBestClanHallForVisitor(state, v);
       if (hall) {
         const clan = getClanById(state, hall.clanId);
@@ -4332,12 +4380,28 @@ function chooseNextAction(state: GameState, v: Visitor) {
         v.thoughtIcon = 'camp';
         v.thoughtIconTimer = 3.5;
         return;
+      } else {
+        const anyOpenHall = state.buildings.some((b) => b.defId === 'sede_cla' && !!b.clanId && b.isOpen);
+        v.mood = clamp(v.mood - (anyOpenHall ? 2.5 : 3.5), 5, 100);
+        v.desireLabel = anyOpenHall
+          ? 'Frustrado: taxa de clã alta demais'
+          : 'Frustrado: sem Sede de Clã aberta';
+        if (Math.random() < 0.3) {
+          addThought(
+            v,
+            anyOpenHall
+              ? 'Quero muito entrar em um clã, mas a taxa de alistamento está cara demais!'
+              : 'Quero fazer parte de um clã, mas não há nenhuma Sede de Clã aberta!',
+            state.day
+          );
+        }
       }
-    } else if (v.clanId && v.clanWantsSwitch && (v.clanSwitchCooldown || 0) <= state.day && Math.random() < 0.42) {
+    } else if (v.clanId && v.clanWantsSwitch && (v.clanSwitchCooldown || 0) <= state.day && Math.random() < 0.46) {
       const newHall = chooseBestClanHallForVisitor(state, v, v.clanId);
       if (newHall) {
         const targetClan = getClanById(state, newHall.clanId);
         addThought(v, `Meu clã atual não me representa mais. Vou tentar entrar em ${targetClan?.name || 'outro clã'}!`, state.day);
+        v.desireLabel = `Trocar para ${targetClan?.name || 'outro clã'}`;
         sendVisitorToBuilding(state, v, newHall, `Trocando para ${targetClan?.name || 'novo clã'}`);
         v.thoughtIcon = 'camp';
         v.thoughtIconTimer = 3.5;
@@ -4674,15 +4738,23 @@ function chooseNextAction(state: GameState, v: Visitor) {
     }
   }
 
-  // 5. Training (strongly prioritized for classless beginners seeking a class and heroes developing attributes)
-  const trainChance = v.advClass === 'Sem Classe' ? 0.72 : v.tier === 'Aprendiz' ? 0.55 : 0.32;
+  // 5. Training (strongly prioritized for classless beginners and heroes seeking level-up)
+  const xpProgress = clamp(v.xp / Math.max(1, v.xpToNext), 0, 1);
+  const trainChance =
+    v.advClass === 'Sem Classe'
+      ? 0.78
+      : v.tier === 'Aprendiz'
+      ? 0.62
+      : v.level < 20
+      ? 0.36 + xpProgress * 0.14
+      : 0.25;
   if (Math.random() < trainChance) {
     const trainings = getOpenBuildings(state, (def, b) => def.category === 'training' && b.fee <= v.gold);
     if (trainings.length > 0) {
       const prefKind = CLASS_INFO[v.advClass].preferredTraining;
       const preferred = trainings.filter((t) => BUILDINGS[t.defId].trainingKind === prefKind);
-      const chosen = preferred.length > 0 && Math.random() < 0.7 ? pick(preferred) : pick(trainings);
-      v.desireLabel = v.advClass === 'Sem Classe' ? 'Treinar para ganhar classe' : 'Evoluir atributos';
+      const chosen = preferred.length > 0 && Math.random() < 0.72 ? pick(preferred) : pick(trainings);
+      v.desireLabel = v.advClass === 'Sem Classe' ? 'Treinar para ganhar classe' : 'Subir de nível e evoluir';
       sendVisitorToBuilding(state, v, chosen, `Treinando em ${BUILDINGS[chosen.defId].shortName}`);
       v.thoughtIcon = 'train';
       v.thoughtIconTimer = 3;
@@ -4690,29 +4762,68 @@ function chooseNextAction(state: GameState, v: Visitor) {
     }
   }
 
-  // 6. Challenge a level-appropriate Dungeon! (Party coordinates or solo/cross-party raid!)
-  // Standing in a rival clan's territory gently heightens a clan member's urge to raid and claim it.
+  // 6. Challenge a level-appropriate Dungeon!
+  // Boosted by: level-up desire, high treasure/hoard lure, unclaimed clan flags, and rival territory!
+  const openDungeons = getOpenBuildings(state, (def) => def.category === 'dungeon');
   const curTerritory =
     v.clanId && state.clans && state.clans.length > 0
       ? getDominantClanNear(state, v.x, v.y, 14)
       : null;
   const inRivalTerritory = !!curTerritory && curTerritory.clanId !== v.clanId;
-  const baseDungeonChance = v.advClass === 'Sem Classe' ? 0.25 : v.level <= 3 ? 0.42 : 0.58;
-  const dungeonChance = clamp(baseDungeonChance + (inRivalTerritory ? 0.09 : 0), 0, 0.88);
+  const eligibleDungeons = openDungeons.filter((b) => {
+    const st = getDungeonEffectiveStats(b, state.day);
+    if (v.level < st.recommendedMinLevel) return false;
+    if (v.advClass === 'Sem Classe' && st.recommendedMinLevel > 1) return false;
+    return b.fee <= v.gold;
+  });
+  const hasUnclaimedTarget = !!v.clanId && eligibleDungeons.some((b) => !b.clanId);
+  const hasRivalTarget = !!v.clanId && eligibleDungeons.some((b) => b.clanId && b.clanId !== v.clanId);
+  const hasRichTreasure = eligibleDungeons.some(
+    (b) => (b.treasureLevel || 0) > 0 || (b.hoardGold || 0) >= 50
+  );
+  const baseDungeonChance =
+    v.advClass === 'Sem Classe' ? 0.3 : v.level <= 3 ? 0.48 : 0.6;
+  const dungeonChance = clamp(
+    baseDungeonChance +
+      (inRivalTerritory ? 0.1 : 0) +
+      (hasUnclaimedTarget ? 0.14 : hasRivalTarget ? 0.1 : 0) +
+      (hasRichTreasure ? (v.gold < 150 ? 0.16 : 0.08) : 0) +
+      (v.level < 20 ? 0.06 : 0),
+    0,
+    0.94
+  );
   if (v.hp >= v.maxHp * 0.6 && v.energy >= 36 && Math.random() < dungeonChance) {
     const dungeon = chooseDungeonForVisitor(state, v);
     if (dungeon) {
       const dDef = BUILDINGS[dungeon.defId];
-      if (inRivalTerritory && v.clanId && dungeon.clanId && dungeon.clanId !== v.clanId && Math.random() < 0.35) {
+      const dStats = getDungeonEffectiveStats(dungeon, state.day);
+      const myClan = v.clanId ? getClanById(state, v.clanId) : null;
+      if (myClan && !dungeon.clanId) {
+        v.desireLabel = `Conquistar ${dDef.shortName} p/ ${myClan.name}`;
+        if (Math.random() < 0.38) {
+          addThought(
+            v,
+            `${dDef.shortName} está sem domínio! Vou vencê-la e hastear a bandeira de ${myClan.name}!`,
+            state.day
+          );
+        }
+      } else if (myClan && dungeon.clanId && dungeon.clanId !== myClan.id) {
         const rivalClan = getClanById(state, dungeon.clanId);
-        addThought(
-          v,
-          `Estou em território rival — hora de tomar ${dDef.shortName}${rivalClan ? ` de ${rivalClan.name}` : ''} para meu clã!`,
-          state.day
-        );
+        v.desireLabel = `Tomar ${dDef.shortName} de ${rivalClan?.name || 'rival'}`;
+        if (Math.random() < 0.38) {
+          addThought(
+            v,
+            `Hora de tomar ${dDef.shortName}${rivalClan ? ` de ${rivalClan.name}` : ''} para o clã ${myClan.name}!`,
+            state.day
+          );
+        }
+      } else if (v.gold < 160 && (dStats.treasureLevel > 0 || (dungeon.hoardGold || 0) >= 40)) {
+        v.desireLabel = `Buscar tesouro em ${dDef.shortName}`;
+      } else if (v.level < 20) {
+        v.desireLabel = `Subir de nível em ${dDef.shortName}`;
       }
       // Living legends complain if max dungeon is too easy
-      if (v.tier === 'Lenda Viva' && (dDef.floors || 1) < 4) {
+      if (v.tier === 'Lenda Viva' && dStats.floors < 4) {
         addThought(v, `A ${dDef.name} é simples demais para uma Lenda Viva...`, state.day);
         v.mood = clamp(v.mood - 6, 10, 100);
       }
@@ -4751,7 +4862,7 @@ function chooseNextAction(state: GameState, v: Visitor) {
                 (v.tier === 'Lenda Viva' ? 3 : v.tier === 'Aventureiro' ? 2 : 1)
             ) <= 1
         );
-        if (ally && (dDef.floors || 1) >= 3 && Math.random() < 0.65) {
+        if (ally && dStats.floors >= 3 && Math.random() < 0.65) {
           const groupIds = [v.id, ally.id];
           v.raidGroupIds = groupIds;
           ally.raidGroupIds = groupIds;
@@ -4765,6 +4876,16 @@ function chooseNextAction(state: GameState, v: Visitor) {
       v.thoughtIcon = 'sword';
       v.thoughtIconTimer = 4;
       return;
+    } else if (openDungeons.length > 0 && v.level < 20) {
+      // Frustration when all open dungeons are above the hero's level!
+      const allTooHigh = openDungeons.every((b) => getDungeonEffectiveStats(b, state.day).recommendedMinLevel > v.level);
+      if (allTooHigh) {
+        v.mood = clamp(v.mood - 3, 5, 100);
+        v.desireLabel = 'Buscar masmorra do meu nível p/ evoluir';
+        if (Math.random() < 0.35) {
+          addThought(v, 'As masmorras abertas são fortes demais para o meu nível. Preciso evoluir antes!', state.day);
+        }
+      }
     } else if (v.tier === 'Lenda Viva') {
       addThought(v, 'Não há masmorras desafiadoras abertas neste parque!', state.day);
       v.mood = clamp(v.mood - 8, 10, 100);
@@ -4884,7 +5005,7 @@ function levelUpIfReady(
   while (v.xp >= v.xpToNext && v.level < 20) {
     v.xp -= v.xpToNext;
     v.level += 1;
-    v.xpToNext = Math.round(v.level * 95);
+    v.xpToNext = Math.round(45 + v.level * 55);
 
     // Choose a class upon reaching level 2 if still classless!
     let graduatedClass: AdventurerClass | null = null;
@@ -5150,7 +5271,7 @@ function resolveDungeonRaid(state: GameState, dungeon: BuildingInstance, raiders
 
   const avgPower =
     (aliveRaiders.reduce((s, r) => s + getVisitorPower(r), 0) / aliveRaiders.length) * synergyMult;
-  const challengeRating = dStats.bossLevel * 20 + floors * 16 + dStats.bossLevelBonus * 14;
+  const challengeRating = dStats.challengeRating;
   const successRatio = avgPower / Math.max(20, challengeRating);
   const dc = clamp(Math.round(12 + (challengeRating / Math.max(18, avgPower) - 0.9) * 5), 7, 22);
   let wins = 0;
@@ -5199,7 +5320,7 @@ function resolveDungeonRaid(state: GameState, dungeon: BuildingInstance, raiders
       if (hoardRem > 0) hoardRem -= 1;
       const loot = Math.round(perReward * (1 + Math.random() * 0.25)) + myHoard;
       grantVisitorGold(state, r, loot, def.name);
-      r.xp += Math.round((def.xpReward || 60) * (1 + dStats.extraFloors * 0.15 + dStats.bossLevelBonus * 0.2));
+      r.xp += dStats.xpReward;
       r.prestige += (def.prestigeReward || 10) + dStats.bossLevelBonus * 4 + dStats.extraFloors * 2;
       r.renown = (r.renown || 0) + 2 + Math.floor(dStats.bossLevelBonus / 2);
       r.dungeonsCleared += 1;
@@ -5246,7 +5367,6 @@ function resolveDungeonRaid(state: GameState, dungeon: BuildingInstance, raiders
           dungeon.clanId = winClan.id;
           dungeon.conqueredAtDay = state.day;
           winClan.dungeonsConquered += 1;
-          winClan.prestige += prevClanId ? 18 : 12;
           const prevClan = prevClanId ? getClanById(state, prevClanId) : null;
           addFloat(state, dungeon.x, dungeon.y - 0.55, `⚑ ${winClan.name}!`, winClan.color, 64);
           addLog(
@@ -5259,8 +5379,6 @@ function resolveDungeonRaid(state: GameState, dungeon: BuildingInstance, raiders
             'building'
           );
           recalculateClanPrestige(state);
-        } else {
-          winClan.prestige += 4;
         }
       }
     }
@@ -5284,7 +5402,8 @@ function resolveDungeonRaid(state: GameState, dungeon: BuildingInstance, raiders
         r.hp = Math.max(4, Math.round(r.maxHp * randRange(0.08, 0.22)));
         r.energy = clamp(r.energy - 32, 5, 100);
         r.mood = clamp(r.mood - 20, 5, 100);
-        r.xp += Math.round((def.xpReward || 50) * 0.3);
+        r.xp += Math.round(dStats.xpReward * 0.32);
+        levelUpIfReady(state, r);
         if (Math.random() < 0.35) {
           const curse = pick(CURSE_NAMES);
           r.curses.push({ name: curse.name, penalty: curse.penalty, source: boss });
@@ -5380,14 +5499,14 @@ function resolveDuel(state: GameState, a: Visitor, b: Visitor) {
     const lClan = getClanById(state, loser.clanId);
     if (wClan && lClan) {
       wClan.duelsWon += 1;
-      wClan.prestige += 5;
       lClan.duelsLost += 1;
+      recalculateClanPrestige(state);
       evaluateClanLoyalty(state, winner);
       evaluateClanLoyalty(state, loser);
     }
   }
-  winner.xp += wasRivalMatch ? 42 : 28;
-  loser.xp += 14;
+  winner.xp += wasRivalMatch ? 62 : 44;
+  loser.xp += 24;
   winner.renown = (winner.renown || 0) + (wasRivalMatch ? 4 : 2);
   winner.prestige += wasRivalMatch ? 8 : 5;
   winner.mood = clamp(winner.mood + (wasRivalMatch ? 20 : 14), 0, 100);
@@ -5511,7 +5630,7 @@ function resolveAnimalHunt(state: GameState, hunter: Visitor, animal: WildAnimal
     hunter.animalsHunted = (hunter.animalsHunted || 0) + 1;
     hunter.renown = (hunter.renown || 0) + renownGain;
     hunter.prestige += renownGain;
-    hunter.xp += 18 + animal.tier * 12;
+    hunter.xp += 28 + animal.tier * 18;
     hunter.mood = clamp(hunter.mood + 12, 0, 100);
     if (goldDrop > 0) {
       grantVisitorGold(state, hunter, goldDrop, `Troféu de ${animal.name}`);
@@ -5629,12 +5748,12 @@ function finishBuildingVisit(state: GameState, v: Visitor, b: BuildingInstance) 
         const rawDmg = Math.round(randRange(6, 16) * diff.lethalityMult);
         const dmg = evade.success ? Math.max(2, Math.round(rawDmg * 0.4)) : rawDmg;
         v.hp = Math.max(8, v.hp - dmg);
-        v.xp += 22;
+        v.xp += 32;
         addFloat(state, b.x, b.y, evade.success ? `Esquivou! -${dmg} HP` : `Acidente! -${dmg} HP`, '#f0945b', 50);
         addThought(v, `Sofri um imprevisto trabalhando em ${def.shortName}!`, state.day);
         levelUpIfReady(state, v);
       } else {
-        v.xp += 18;
+        v.xp += 26;
         levelUpIfReady(state, v);
       }
 
@@ -5771,7 +5890,7 @@ function finishBuildingVisit(state: GameState, v: Visitor, b: BuildingInstance) 
         v.clanLoyalty = clamp((v.clanLoyalty ?? 75) + 12, 0, 100);
         addThought(v, `O Estandarte de ${clan.name} inspirou minha coragem!`, state.day);
       } else if (def.id === 'quartel_cla') {
-        v.xp += 35;
+        v.xp += 55;
         v.mood = clamp(v.mood + 10, 0, 100);
         levelUpIfReady(state, v);
         addThought(v, `Treinei técnicas de guerra no Salão de ${clan.name}!`, state.day);
@@ -5940,10 +6059,10 @@ function finishBuildingVisit(state: GameState, v: Visitor, b: BuildingInstance) 
       } else {
         addThought(v, `Pratiquei ${ATTR_SHORT[attr]} em ${def.shortName} (d20:${roll.die}).`, state.day);
       }
-      v.xp += 34;
+      v.xp += 52;
     } else {
       const match = def.trainingKind === CLASS_INFO[v.advClass].preferredTraining;
-      v.xp += match ? 56 : 36;
+      v.xp += match ? 80 : 54;
       addThought(v, `Treino proveitoso em ${def.name}.`, state.day);
     }
     v.energy = clamp(v.energy - 14, 10, 100);
@@ -6011,7 +6130,8 @@ export interface VisitorAttractionBreakdown {
 
 /**
  * Evaluates how appealing the park is to incoming adventurers using prestige,
- * reputation (parkRating), entrance gate fee fairness, and available challenges.
+ * reputation (parkRating), entrance gate fee fairness, available challenges,
+ * and escalating hidden crowd thresholds (up to 500 visitors).
  */
 export function computeVisitorAttraction(state: GameState): VisitorAttractionBreakdown {
   const prestige = Math.max(0, state.parkPrestige || 0);
@@ -6025,17 +6145,47 @@ export function computeVisitorAttraction(state: GameState): VisitorAttractionBre
   const openNonDecor = openUnlocked.filter((b) => BUILDINGS[b.defId]?.category !== 'decor').length;
   const openDungeons = openUnlocked.filter((b) => BUILDINGS[b.defId]?.category === 'dungeon');
   const campCount = openUnlocked.filter((b) => BUILDINGS[b.defId]?.category === 'camp').length;
-  const clanHallCount = openUnlocked.filter((b) => b.defId === 'sede_cla').length;
+  const clanHallBuildings = openUnlocked.filter((b) => b.defId === 'sede_cla' && !!b.clanId);
+  const clanHallCount = clanHallBuildings.length;
   const activeMonsters = state.monsters.filter((m) => m.respawnTimer <= 0).length;
 
-  // 1. Prestige factor (0.0 .. 1.65)
-  const prestigeFactor = clamp(Math.pow(prestige / 180, 0.72), 0.05, 1.65);
+  // High-level dungeon check (for 200+ crowd selectivity)
+  const highLevelDungeonCount = openDungeons.filter((d) => {
+    const dDef = BUILDINGS[d.defId];
+    const dStats = getDungeonEffectiveStats(d, state.day);
+    const minLv =
+      (dStats.recommendedMinLevel || dDef?.recommendedMinLevel || 1) +
+      Math.floor((d.extraFloors || 0) * 0.5);
+    return minLv >= 5 || dStats.bossLevel >= 6 || dStats.floors >= 4;
+  }).length;
 
-  // 2. Reputation / satisfaction factor (0.0 .. 1.15)
-  const ratingFactor = clamp(rating / 80, 0.1, 1.25);
+  // Turtle Island unlocked check (for 300+ crowd selectivity — silent rule)
+  const hasTurtleIsland = !!state.seaUnlocked && !!getAwakenedTurtle(state);
+
+  // Active multi-clan dungeon warfare check (for 400..500 crowd selectivity — silent rule)
+  const clans = state.clans || [];
+  const activeClanIds = new Set(
+    clanHallBuildings
+      .map((b) => b.clanId)
+      .filter((cid): cid is string => !!cid && clans.some((c) => c.id === cid))
+  );
+  const conqueredDungeons = openDungeons.filter(
+    (d) => !!d.clanId && clans.some((c) => c.id === d.clanId)
+  );
+  const clansHoldingDungeons = new Set(conqueredDungeons.map((d) => d.clanId!)).size;
+  const hasActiveClanWar =
+    activeClanIds.size >= 4 &&
+    clansHoldingDungeons >= 3 &&
+    conqueredDungeons.length >= 4;
+
+  // 1. Prestige factor (0.05 .. 1.95)
+  const prestigeFactor = clamp(Math.pow(prestige / 180, 0.72), 0.05, 1.95);
+
+  // 2. Reputation / satisfaction factor (0.1 .. 1.3)
+  const ratingFactor = clamp(rating / 80, 0.1, 1.3);
 
   // 3. Gate entrance price fairness vs park value
-  const fairGateFee = clamp(Math.round(12 + prestige / 26 + openNonDecor * 1.4), 12, 85);
+  const fairGateFee = clamp(Math.round(12 + prestige / 26 + openNonDecor * 1.4), 12, 95);
   const feeRatio = fairGateFee > 0 ? gateFee / fairGateFee : 1;
   let gatePriceFactor: number;
   if (gateFee <= 0) gatePriceFactor = 1.38;
@@ -6048,7 +6198,6 @@ export function computeVisitorAttraction(state: GameState): VisitorAttractionBre
   // 4. Challenges (dungeons, floor variety, active monsters & clan rivalries)
   const floorSum = openDungeons.reduce((s, d) => s + (BUILDINGS[d.defId]?.floors || 1), 0);
   const tierVariety = new Set(openDungeons.map((d) => BUILDINGS[d.defId]?.recommendedMinLevel || 1)).size;
-  const hasClans = (state.clans || []).length > 0;
   let challengeFactor = 0.48;
   if (openDungeons.length > 0) {
     challengeFactor =
@@ -6058,25 +6207,52 @@ export function computeVisitorAttraction(state: GameState): VisitorAttractionBre
       Math.min(0.18, tierVariety * 0.05);
   }
   challengeFactor += Math.min(0.2, activeMonsters * 0.045);
-  if (hasClans && clanHallCount > 0) challengeFactor += 0.12;
-  challengeFactor = clamp(challengeFactor, 0.42, 1.75);
+  if (clans.length > 0 && clanHallCount > 0) challengeFactor += 0.12;
+  challengeFactor += Math.min(0.22, clansHoldingDungeons * 0.06);
+  challengeFactor = clamp(challengeFactor, 0.42, 1.95);
 
   const baseAppeal = (0.46 + prestigeFactor * 0.92) * (0.42 + ratingFactor * 0.82);
-  const attraction = clamp(baseAppeal * gatePriceFactor * challengeFactor, 0.18, 3.6);
+  const attraction = clamp(baseAppeal * gatePriceFactor * challengeFactor, 0.18, 4.5);
 
-  // Target park population scales generously upward when metrics are strong!
+  // Silent tiered population ceiling (up to 500 alive adventurers)
+  let tierCeiling = 80;
+  if (rating >= 58 && prestige >= 90) {
+    tierCeiling = 199;
+  }
+  if (rating >= 75 && highLevelDungeonCount >= 2) {
+    tierCeiling = 299;
+    if (hasTurtleIsland) {
+      tierCeiling = 399;
+      if (hasActiveClanWar && rating >= 78) {
+        tierCeiling = 500;
+      }
+    }
+  }
+
+  // Soft target population inside the unlocked tier ceiling
+  const basePop =
+    12 +
+    prestige / 6 +
+    campCount * 4 +
+    clanHallCount * 8 +
+    openDungeons.length * 6 +
+    conqueredDungeons.length * 8;
+  const turtleBonus = hasTurtleIsland ? 120 : 0;
+  const clanWarBonus = hasActiveClanWar ? 140 : clansHoldingDungeons * 15;
   const rawMaxPop = Math.round(
-    (7 + prestige / 16 + campCount * 3 + clanHallCount * 4 + openDungeons.length * 2) *
-      clamp(0.45 + attraction * 0.55, 0.45, 1.45)
+    (basePop + turtleBonus + clanWarBonus) * clamp(0.45 + attraction * 0.55, 0.45, 1.55)
   );
-  const maxPop = clamp(rawMaxPop, 6, 88);
+  const maxPop = clamp(Math.min(rawMaxPop, tierCeiling), 6, 500);
 
-  // Spawn interval shrinks dramatically for exciting parks and stretches out for poor ones
-  const nextIntervalMin = clamp(Math.round((13.5 / Math.pow(attraction, 0.78)) * 10) / 10, 2.4, 24);
-  const nextIntervalMax = clamp(Math.round((19.5 / Math.pow(attraction, 0.74)) * 10) / 10, 4.0, 34);
+  // Spawn interval shrinks strongly for booming parks so filling toward 200-500 feels lively
+  const alive = state.visitors.filter((v) => v.alive).length;
+  const crowdingDrag = alive >= 300 ? 0.92 : alive >= 200 ? 0.96 : 1.0;
+  const effectiveAttr = Math.max(0.18, attraction * crowdingDrag);
+  const nextIntervalMin = clamp(Math.round((13.5 / Math.pow(effectiveAttr, 0.95)) * 10) / 10, 1.0, 24);
+  const nextIntervalMax = clamp(Math.round((19.5 / Math.pow(effectiveAttr, 0.9)) * 10) / 10, 2.2, 34);
 
-  const partyChance = clamp(0.22 + attraction * 0.24, 0.18, 0.78);
-  const bigPartyChance = clamp((attraction - 0.8) * 0.28, 0, 0.55);
+  const partyChance = clamp(0.22 + attraction * 0.24, 0.18, 0.85);
+  const bigPartyChance = clamp((attraction - 0.75) * 0.28, 0, 0.65);
 
   return {
     attraction,
@@ -6093,10 +6269,76 @@ export function computeVisitorAttraction(state: GameState): VisitorAttractionBre
   };
 }
 
+function canAdventurerAcceptEntry(state: GameState, alive: number): boolean {
+  if (alive >= 500) return false;
+  const rating = clamp(state.parkRating ?? 65, 0, 100);
+  const prestige = Math.max(0, state.parkPrestige || 0);
+
+  // 0..79: accepts baseline park appeal
+  if (alive < 80) return true;
+
+  // 80..199: demands steadily better reputation & prestige as crowd grows
+  const midNeedRating = 58 + ((alive - 80) / 120) * 16; // 58 -> 74
+  const midNeedPrestige = 90 + ((alive - 80) / 120) * 90; // 90 -> 180
+  if (alive < 200) {
+    return rating >= midNeedRating && prestige >= midNeedPrestige;
+  }
+
+  // 200+: high satisfaction + at least 2 high-level open dungeons
+  const openDungeons = state.buildings.filter(
+    (b) =>
+      b.isOpen &&
+      state.tiles[b.y]?.[b.x]?.unlocked &&
+      BUILDINGS[b.defId]?.category === 'dungeon'
+  );
+  const highLevelCount = openDungeons.filter((d) => {
+    const dDef = BUILDINGS[d.defId];
+    const dStats = getDungeonEffectiveStats(d, state.day);
+    const minLv =
+      (dStats.recommendedMinLevel || dDef?.recommendedMinLevel || 1) +
+      Math.floor((d.extraFloors || 0) * 0.5);
+    return minLv >= 5 || dStats.bossLevel >= 6 || dStats.floors >= 4;
+  }).length;
+  if (rating < 75 || highLevelCount < 2) return false;
+
+  // 300+: Turtle Island must be unlocked
+  if (alive >= 300) {
+    const hasTurtleIsland = !!state.seaUnlocked && !!getAwakenedTurtle(state);
+    if (!hasTurtleIsland) return false;
+  }
+
+  // 400..499 (pushing to 500): many clans actively disputing dungeon dominions
+  if (alive >= 400) {
+    if (rating < 78) return false;
+    const clans = state.clans || [];
+    const activeClanIds = new Set(
+      state.buildings
+        .filter(
+          (b) =>
+            b.defId === 'sede_cla' &&
+            b.isOpen &&
+            state.tiles[b.y]?.[b.x]?.unlocked &&
+            !!b.clanId &&
+            clans.some((c) => c.id === b.clanId)
+        )
+        .map((b) => b.clanId!)
+    );
+    const conqueredDungeons = openDungeons.filter(
+      (d) => !!d.clanId && clans.some((c) => c.id === d.clanId)
+    );
+    const clansHoldingDungeons = new Set(conqueredDungeons.map((d) => d.clanId!)).size;
+    if (activeClanIds.size < 4 || clansHoldingDungeons < 3 || conqueredDungeons.length < 4) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 function spawnIncomingVisitors(state: GameState) {
   const alive = state.visitors.filter((v) => v.alive).length;
   const appeal = computeVisitorAttraction(state);
-  if (alive >= appeal.maxPop) return;
+  if (alive >= appeal.maxPop || !canAdventurerAcceptEntry(state, alive)) return;
 
   const remainingSlots = appeal.maxPop - alive;
   const roll = Math.random();
@@ -6105,7 +6347,14 @@ function spawnIncomingVisitors(state: GameState) {
   if (remainingSlots >= 2 && roll < appeal.partyChance) {
     const party = createParty(state, false);
     const wantsBig = remainingSlots >= 3 && Math.random() < appeal.bigPartyChance;
-    const count = Math.min(remainingSlots, wantsBig ? (Math.random() < 0.35 && remainingSlots >= 4 ? 4 : 3) : 2);
+    let targetCount = 2;
+    if (wantsBig) {
+      if (appeal.attraction >= 2.2 && remainingSlots >= 6 && Math.random() < 0.35) targetCount = 6;
+      else if (appeal.attraction >= 1.8 && remainingSlots >= 5 && Math.random() < 0.45) targetCount = 5;
+      else if (remainingSlots >= 4 && Math.random() < 0.4) targetCount = 4;
+      else targetCount = 3;
+    }
+    const count = Math.min(remainingSlots, targetCount);
     for (let i = 0; i < count; i++) {
       const v = createVisitor(state, 'Aprendiz', party.id);
       party.memberIds.push(v.id);
@@ -6471,18 +6720,14 @@ export function stepSimulation(state: GameState, rawDt: number) {
       );
     }
     checkBadges(state);
-    // Daily clan progression: tenure prestige, unique building prestige/treasury bonuses, loyalty checks
+    // Daily clan progression: fixed prestige recalculated from live dominion/buildings + treasury income + loyalty checks
     if (state.clans && state.clans.length > 0) {
       for (const clan of state.clans) {
-        let dailyPrestige = 0;
         let dailyGoldBonus = 0;
         for (const cb of state.buildings) {
           if (cb.clanId !== clan.id || !cb.isOpen) continue;
-          const cDef = BUILDINGS[cb.defId];
-          if (cDef?.clanBonusPrestigeDaily) dailyPrestige += cDef.clanBonusPrestigeDaily;
           if (cb.defId === 'camara_tesouro_cla') dailyGoldBonus += 40;
         }
-        clan.prestige += dailyPrestige;
         if (dailyGoldBonus > 0) clan.treasury += dailyGoldBonus;
       }
       recalculateClanPrestige(state);
@@ -6526,12 +6771,13 @@ export function stepSimulation(state: GameState, rawDt: number) {
     state.dailyExpenseAccum = totalExpAll;
     state.dailyHistory = [...prevHist.slice(-13), histEntry];
 
-    // Day 7 briefing: explain how clans accelerate park growth
-    if (!state.isTutorial && state.day === 7 && !state.clanDay7NoticeShown) {
+    // Clan messenger notice arriving between day 6 and day 8 (randomized per game, no day number title)
+    const noticeDay = state.clanNoticeDay || 7;
+    if (!state.isTutorial && state.day === noticeDay && !state.clanDay7NoticeShown) {
       addLog(
         state,
         'legend',
-        'Informe do Dia 7: Os Clãs podem acelerar o crescimento do seu parque! Abra Gerenciar → Clãs para fundar ou conhecer o sistema.'
+        'Mensageiro do Vale: Os Clãs podem acelerar o crescimento do seu parque! Abra Gerenciar → Clãs para fundar ou conhecer o sistema.'
       );
       sound.unlockDungeon();
     }
@@ -6730,13 +6976,14 @@ export function stepSimulation(state: GameState, rawDt: number) {
       else if (v.energy < 38) v.desireLabel = 'Descansar';
       else if ((v.debtGold || 0) > 0) v.desireLabel = `Pagar dívida (${v.debtGold}o)`;
       else if (v.mood < 52) v.desireLabel = 'Beber na Taberna';
+      else if (state.clans && state.clans.length > 0 && !v.clanId) v.desireLabel = 'Entrar em um clã';
       else if (!v.desireLabel) {
         v.desireLabel =
           v.advClass === 'Sem Classe'
             ? 'Treinar para ganhar classe'
             : v.level < 3
-            ? 'Trabalhar e evoluir'
-            : 'Explorar masmorras e caçar';
+            ? 'Subir de nível e evoluir'
+            : 'Explorar masmorras e subir de nível';
       }
     }
 
@@ -6749,7 +6996,7 @@ export function stepSimulation(state: GameState, rawDt: number) {
         v.questsCompleted += 1;
         v.renown = (v.renown || 0) + 1;
         v.prestige += 3;
-        v.xp += 35;
+        v.xp += 65;
         v.mood = clamp(v.mood + 10, 0, 100);
         // Tithe of scarce materials back to the park!
         const matTithe = Math.random() < 0.72 ? 1 + (v.tier === 'Lenda Viva' ? 1 : 0) : 0;
@@ -7691,6 +7938,7 @@ export function demolishAt(state: GameState, x: number, y: number): boolean {
     state.buildings = state.buildings.filter((bb) => bb.id !== b.id);
     t.buildingId = null;
     sound.build();
+    recalculateClanPrestige(state);
     recalculateParkPrestige(state);
     return true;
   }
@@ -7814,7 +8062,8 @@ export function makeSnapshot(state: GameState): UISnapshot {
     tutorialDismissed: !!state.tutorialDismissed,
     clanCount: (state.clans || []).length,
     showClanOverlay: !!state.showClanOverlay,
-    clanDay7NoticePending: !state.isTutorial && state.day >= 7 && !state.clanDay7NoticeShown,
+    clanDay7NoticePending:
+      !state.isTutorial && state.day >= (state.clanNoticeDay || 7) && !state.clanDay7NoticeShown,
     isTutorial: !!state.isTutorial,
     tutorialId: state.tutorialId,
   };
@@ -7936,6 +8185,9 @@ function hydrateLoadedState(parsed: GameState): GameState | null {
         tile.buildingId = null;
       }
     }
+  }
+  if (parsed.clanNoticeDay === undefined) {
+    parsed.clanNoticeDay = 6 + Math.floor(Math.random() * 3);
   }
   // Migrate buildings
   for (const b of parsed.buildings) {

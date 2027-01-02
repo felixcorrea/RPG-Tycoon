@@ -1217,7 +1217,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </div>
               </div>
               <div className="text-[10.5px] text-[#5c462b]">
-                Tempo: <strong>{Math.round(dStats.duration)}s</strong> · Armadilha CD {dStats.trapDc} · Espólio {dStats.rewardMin}–{dStats.rewardMax}o · +{dStats.essenceDrop}e
+                Nv. <strong>{dStats.dungeonLevel}</strong> (mín. {dStats.recommendedMinLevel}) · XP: <strong>+{dStats.xpReward}</strong> · Tempo: <strong>{Math.round(dStats.duration)}s</strong> · Armadilha CD {dStats.trapDc} · Espólio {dStats.rewardMin}–{dStats.rewardMax}o · +{dStats.essenceDrop}e
               </div>
               {((b.hoardGold || 0) > 0 || (b.totalHeroGoldLooted || 0) > 0) && (
                 <div className="px-2 py-1 bg-amber-900/15 border border-amber-700/40 text-[10.5px] text-[#4d3312] font-mono-num">
@@ -1227,10 +1227,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               {def.isConvertedRuins || b.isConvertedRuins ? (
                 <div className="pt-1.5 border-t border-[#9c7d48]/40 space-y-0.5 text-[10.5px] text-[#6e3b24] leading-snug">
                   <div className="font-semibold">
-                    Ruína escalada pelo Dia {dStats.ruinOriginDay}
-                    {dStats.ruinDayBonus > 0 ? ` (+${dStats.ruinDayBonus} Nv. chefe` : ''}
-                    {dStats.ruinFloorBonus > 0 ? `, +${dStats.ruinFloorBonus} and.` : ''}
-                    {dStats.ruinDayBonus > 0 ? ')' : ''}
+                    Ruína de nível baixo (base Dia {dStats.ruinOriginDay}
+                    {dStats.ruinDayBonus > 0 ? `, +${dStats.ruinDayBonus} Nv. chefe` : ''}
+                    {dStats.ruinFloorBonus > 0 ? `, +${dStats.ruinFloorBonus} and.` : ''})
                   </div>
                   <div className="text-[10px] text-[#7a5035]">
                     Instalação esgotada · Não pode ser expandida nem melhorada.
@@ -1241,9 +1240,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   <div className="text-[10.5px] font-bold text-[#4a3319]">Melhorias da Masmorra</div>
                   {(
                     [
-                      { key: 'floor', label: `+1 Andar (${dStats.floors})`, cost: dCosts.floor },
-                      { key: 'boss', label: `Nível do Chefe (Nv.${dStats.bossLevel})`, cost: dCosts.boss },
-                      { key: 'treasure', label: `Tesouros (Nv.${dStats.treasureLevel})`, cost: dCosts.treasure },
+                      { key: 'floor', label: `+1 Andar (${dStats.floors}) · +XP/+Desafio`, cost: dCosts.floor },
+                      { key: 'boss', label: `Chefe (Nv.${dStats.bossLevel}) · +XP/+Desafio`, cost: dCosts.boss },
+                      { key: 'treasure', label: `Tesouros (Nv.${dStats.treasureLevel}) · +Ouro/+Atração`, cost: dCosts.treasure },
                       { key: 'trap', label: `Armadilhas (Nv.${dStats.trapLevel})`, cost: dCosts.trap },
                     ] as const
                   ).map((up) => {

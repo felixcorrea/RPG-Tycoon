@@ -424,6 +424,7 @@ export interface BuildingDef {
   clanPrestigeReq?: number;
   clanTreasuryCost?: number;
   clanBonusPrestigeDaily?: number;
+  clanBonusPrestigeFixed?: number;
   accentColor: string;
 }
 
@@ -822,6 +823,7 @@ export interface GameState {
   clans?: Clan[];
   showClanOverlay?: boolean;
   clanDay7NoticeShown?: boolean;
+  clanNoticeDay?: number;
   seaUnlocked?: boolean;
   turtles?: GiantTurtle[];
   parkRules: ParkRules;

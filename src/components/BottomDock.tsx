@@ -132,6 +132,13 @@ export const BottomDock: React.FC<BottomDockProps> = ({
     'dragao_glacial',
   ];
 
+  const builtCounts: Record<string, number> = {};
+  for (const b of gameState.buildings) {
+    const bDef = BUILDINGS[b.defId];
+    if (!bDef || bDef.category === 'decor') continue;
+    builtCounts[b.defId] = (builtCounts[b.defId] || 0) + 1;
+  }
+
   return (
     <div className="pointer-events-none fixed bottom-0 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1 sm:gap-1.5 w-full max-w-[100vw] px-1.5 sm:px-2 pb-safe mb-1.5 sm:mb-2">
       {/* Category lateral/drawer popover panel with explicit X close button */}
@@ -170,6 +177,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               const repReq = def.minReputation || 0;
               const repLocked = repReq > 0 && gameState.parkPrestige < repReq;
               const locked = dungeonLocked || repLocked;
+              const builtCount = activeCategory !== 'decor' ? builtCounts[defId] || 0 : 0;
 
               return (
                 <button
@@ -188,8 +196,16 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                 >
                   <div>
                     <div className="flex items-start gap-2">
-                      <div className="bg-black/35 border border-amber-500/20 p-0.5 shrink-0">
+                      <div className="relative bg-black/35 border border-amber-500/20 p-0.5 shrink-0">
                         <BuildingSpriteThumb defId={defId} size={38} />
+                        {builtCount > 0 && (
+                          <span
+                            title={`${builtCount} no mapa`}
+                            className="absolute -top-1.5 -right-1.5 px-1 min-w-[18px] h-[16px] flex items-center justify-center bg-amber-500 text-[#1d140a] border border-[#fff2cf] text-[9.5px] font-bold font-mono-num leading-none shadow"
+                          >
+                            {builtCount}
+                          </span>
+                        )}
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-1">
